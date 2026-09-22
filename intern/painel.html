@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Painel de Diagnóstico Operacional • ProdLab UnB</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- html2pdf para download de PDF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <!-- marked para formatar o texto retornado pela IA -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  
+  <!-- SDK do Supabase -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Configurações na raiz -->
+  <script src="../config.js"></script>
+  <script src="../geminiConfig.js"></script>
+</head>
+<body class="bg-gray-50 text-gray-800 p-4 md:p-8 font-sans">
+  <div id="relatorioCompleto" class="max-w-6xl mx-auto space-y-6 md:space-y-8">
+    
+    <!-- Cabeçalho -->
+    <header class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div>
+        <div class="flex flex-wrap items-center gap-2 mb-1">
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800">
+            ProdLab • UnB
+          </span>
+          <span id="nomeRestauranteAtivo" class="text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full">
+            Aguardando seleção...
+          </span>
+        </div>
+        <h1 class="text-2xl font-black text-gray-900 tracking-tight">Laboratório de Produção e Qualidade</h1>
+        <p class="text-sm text-gray-500 mt-1">Diagnóstico Operacional de Restaurantes • Metodologia IDEF0 / MM-Rest</p>
+      </div>
+
+      <div class="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full md:w-auto justify-end">
+        <!-- Seletor de Estabelecimentos Salvos -->
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <label for="selectRestaurantes" class="text-xs font-semibold text-gray-500 whitespace-nowrap">Histórico:</label>
+          <select id="selectRestaurantes" class="bg-gray-100 border border-gray-200 text-gray-800 text-xs rounded-xl px-3 py-2 font-semibold outline-none focus:ring-2 focus:ring-blue-500 max-w-[220px] truncate">
+            <option value="">Carregando dados...</option>
+          </select>
+          <button id="btnRecarregar" title="Atualizar Lista" class="p-2 rounded-xl border border-gray-200 hover:bg-gray-100 text-gray-600 transition-all cursor-pointer">
+            🔄
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <span id="badgeStatus" class="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200">
+            ● Conectando...
+          </span>
+          <button id="btnExportarPDF" class="px-4 py-2 bg-gray-900 hover:bg-black text-white text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+            </svg>
+            PDF
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Indicadores Rápidos -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5">
+      <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 text-center">
+        <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">Maturidade Global</span>
+        <div id="cardMaturidade" class="text-4xl font-extrabold text-blue-600 mt-2">-</div>
+        <div id="cardInterp" class="text-sm font-medium text-gray-500 mt-1">-</div>
+      </div>
+      <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 text-center">
+        <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">Cobertura da Visita</span>
+        <div id="cardCobertura" class="text-4xl font-extrabold text-emerald-600 mt-2">-</div>
+        <div id="cardStatusCob" class="text-sm font-medium text-gray-500 mt-1">-</div>
+      </div>
+      <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 text-center">
+        <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">Alertas Críticos</span>
+        <div id="cardAlertas" class="text-4xl font-extrabold text-rose-600 mt-2">-</div>
+        <div class="text-sm font-medium text-gray-500 mt-1">Processos em risco</div>
+      </div>
+    </div>
+
+    <!-- Resultados: Gráfico e Top 5 -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 md:gap-8">
+      <div class="lg:col-span-7 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+        <h2 class="text-lg font-bold text-gray-900 mb-4">Perfil das 8 Macroatividades</h2>
+        <div class="w-full max-w-md mx-auto aspect-square flex items-center justify-center">
+          <canvas id="graficoRadar"></canvas>
+        </div>
+      </div>
+
+      <div class="lg:col-span-5 bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col justify-between">
+        <div>
+          <h2 class="text-lg font-bold text-gray-900 mb-4">Top 5 Lacunas Identificadas</h2>
+          <ul id="listaLacunas" class="divide-y divide-gray-100 space-y-1"></ul>
+        </div>
+        <p class="text-xs text-gray-400 mt-4 pt-4 border-t border-gray-100">
+          * Lacunas priorizadas com base na distância da meta e criticidade do processo.
+        </p>
+      </div>
+    </div>
+
+    <!-- Seção de Devolutiva TO-BE -->
+    <div class="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-blue-100 relative overflow-hidden">
+      <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-gray-100 pb-5 mb-6">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-md bg-blue-600 text-white text-xs font-bold uppercase tracking-wider">Copiloto IA</span>
+            <h2 class="text-xl font-bold text-gray-900">Relatório Devolutivo TO-BE (Plano de Ação)</h2>
+          </div>
+          <p class="text-sm text-gray-500 mt-1">Gera recomendações de intervenção estruturadas a partir das principais lacunas identificadas.</p>
+        </div>
+        
+        <button id="btnGerarIA" class="px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-sm cursor-pointer whitespace-nowrap">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+          </svg>
+          <span>Gerar Devolutiva com IA</span>
+        </button>
+      </div>
+
+      <div id="conteudoDevolutiva" class="prose prose-sm max-w-none text-gray-700 bg-gray-50 p-6 rounded-xl border border-gray-200">
+        <p class="text-gray-400 italic">Selecione um restaurante no histórico ou ajuste as notas para gerar a devolutiva.</p>
+      </div>
+    </div>
+
+    <!-- Formulário Dinâmico de Avaliação / Coleta Local -->
+    <div class="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-gray-100">
+      <div class="border-b border-gray-100 pb-4 mb-6">
+        <h2 class="text-xl font-bold text-gray-900">Ajuste Manual / Coleta Local</h2>
+        <p class="text-sm text-gray-500 mt-1">Simule ou refine notas diretamente no painel durante a visita.</p>
+      </div>
+
+      <form id="formDiagnostico" class="space-y-6">
+        <div id="containerPerguntas" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+        <div class="pt-4 flex justify-end">
+          <button type="submit" class="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer">
+            <span>Recalcular Diagnóstico</span>
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
+            </svg>
+          </button>
+        </div>
+      </form>
+    </div>
+
+  </div>
+
+  <script type="module">
+    import * as MmiModulo from '../src/config/mmiRestData.js';
+    import { avaliarRestaurante } from '../src/services/roadRestEngine.js';
+
+    // Expõe na janela global para facilitar testes no console
+    window.praticasConfig = MmiModulo.MMI_REST_CONFIG || MmiModulo.praticasConfig || MmiModulo.default || MmiModulo;
+
+    const CHAVE_GEMINI = localStorage.getItem('GEMINI_KEY') || 
+                         window.GEMINI_CONFIG?.API_KEY || 
+                         window.APP_CONFIG?.GEMINI_API_KEY || "";
+
+    const rawSupabaseUrl = window.APP_CONFIG?.SUPABASE_URL || window.SUPABASE_CONFIG?.URL || "";
+    const SUPABASE_URL = rawSupabaseUrl.split('/rest/v1')[0].replace(/\/+$/, '');
+    const SUPABASE_ANON_KEY = window.APP_CONFIG?.SUPABASE_ANON_KEY || window.SUPABASE_CONFIG?.ANON_KEY || "";
+
+    const listaPadrao = [
+      { id: 'A1.1', nome: 'Identidade e Posicionamento', dimensao: 'A1', critica: false },
+      { id: 'A2.1', nome: 'Fichas Técnicas Padronizadas', dimensao: 'A2', critica: true },
+      { id: 'A3.1', nome: 'Previsão de Compras e Estoque', dimensao: 'A3', critica: true },
+      { id: 'A4.1', nome: 'Planejamento e Escala de Produção', dimensao: 'A4', critica: true },
+      { id: 'A5.1', nome: 'Gestão de Canais e Comandas', dimensao: 'A5', critica: true },
+      { id: 'A6.1', nome: 'Recepção e Tempo de Atendimento', dimensao: 'A6', critica: false },
+      { id: 'A7.1', nome: 'Pessoas e Treinamento de Equipe', dimensao: 'A7', critica: true },
+      { id: 'A8.1', nome: 'Acompanhamento de Indicadores-Chave', dimensao: 'A8', critica: true }
+    ];
+
+    let estadoRespostas = {
+      "A1.1": { nota: 1, impacto: 2 },
+      "A2.1": { nota: 2, impacto: 2 },
+      "A3.1": { nota: 1, impacto: 3 },
+      "A4.1": { nota: 0, impacto: 3 },
+      "A5.1": { nota: 2, impacto: 2 },
+      "A6.1": { nota: 3, impacto: 1 },
+      "A7.1": { nota: 1, impacto: 2 },
+      "A8.1": { nota: 1, impacto: 3 }
+    };
+
+    window.estadoRespostas = estadoRespostas;
+
+    let listaDiagnosticos = [];
+    let chartInstance = null;
+    let ultimoResultado = null;
+
+    function construirFormulario() {
+      const container = document.getElementById('containerPerguntas');
+      if (!container) return;
+      container.innerHTML = listaPadrao.map(p => {
+        const atual = estadoRespostas[p.id] || { nota: 0, impacto: 2 };
+        return `
+          <div class="p-4 rounded-xl border border-gray-100 bg-gray-50 flex flex-col justify-between space-y-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-blue-700 text-sm">[${p.id}]</span>
+                <span class="font-semibold text-gray-800 text-sm">${p.nome}</span>
+              </div>
+              ${p.critica ? '<span class="inline-block mt-1 text-[10px] uppercase font-bold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded">Crítica</span>' : ''}
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <label class="block text-gray-500 font-medium mb-1">Maturidade (0-3):</label>
+                <select data-id="${p.id}" data-campo="nota" class="w-full bg-white border border-gray-200 rounded-lg p-1.5 font-semibold text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option value="0" ${atual.nota === 0 ? 'selected' : ''}>0 - Inexistente</option>
+                  <option value="1" ${atual.nota === 1 ? 'selected' : ''}>1 - Informal</option>
+                  <option value="2" ${atual.nota === 2 ? 'selected' : ''}>2 - Estruturado</option>
+                  <option value="3" ${atual.nota === 3 ? 'selected' : ''}>3 - Gerenciado</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-gray-500 font-medium mb-1">Impacto (1-3):</label>
+                <select data-id="${p.id}" data-campo="impacto" class="w-full bg-white border border-gray-200 rounded-lg p-1.5 font-semibold text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option value="1" ${atual.impacto === 1 ? 'selected' : ''}>1 - Baixo</option>
+                  <option value="2" ${atual.impacto === 2 ? 'selected' : ''}>2 - Médio</option>
+                  <option value="3" ${atual.impacto === 3 ? 'selected' : ''}>3 - Alto</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderizarDashboard() {
+      ultimoResultado = avaliarRestaurante(window.praticasConfig, estadoRespostas);
+
+      document.getElementById('cardMaturidade').textContent = ultimoResultado.maturidadeGlobal ?? '0.00';
+      document.getElementById('cardInterp').textContent = ultimoResultado.interpretacaoGlobal ?? '';
+      document.getElementById('cardCobertura').textContent = `${ultimoResultado.cobertura ?? 0}%`;
+      document.getElementById('cardStatusCob').textContent = ultimoResultado.statusCobertura ?? '';
+      document.getElementById('cardAlertas').textContent = ultimoResultado.totalAlertasCriticos ?? 0;
+
+      const listaEl = document.getElementById('listaLacunas');
+      if (ultimoResultado.top5Lacunas && ultimoResultado.top5Lacunas.length > 0) {
+        listaEl.innerHTML = ultimoResultado.top5Lacunas.map(item => `
+          <li class="py-2.5 flex justify-between items-center text-sm">
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-gray-900">[${item.id}]</span>
+              <span class="text-gray-600 truncate max-w-[180px] md:max-w-xs">${item.nome}</span>
+              <span class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded font-bold bg-rose-50 text-rose-600 border border-rose-100">${item.classificacaoPrioridade}</span>
+            </div>
+            <span class="font-bold text-gray-700 text-xs">Score: ${item.scorePrioridade}</span>
+          </li>
+        `).join('');
+      } else {
+        listaEl.innerHTML = '<li class="py-3 text-sm text-gray-400">Nenhuma lacuna prioritária encontrada.</li>';
+      }
+
+      const canvas = document.getElementById('graficoRadar');
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(canvas.getContext('2d'), {
+        type: 'radar',
+        data: {
+          labels: ultimoResultado.perfilDimensoes.map(d => d.codigo),
+          datasets: [{
+            label: 'Maturidade AS-IS',
+            data: ultimoResultado.perfilDimensoes.map(d => d.media ?? 0),
+            fill: true,
+            backgroundColor: 'rgba(0, 102, 51, 0.20)',
+            borderColor: '#006633',
+            borderWidth: 2,
+            pointBackgroundColor: '#003366',
+            pointRadius: 4
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: true,
+          scales: {
+            r: {
+              min: 0,
+              max: 3,
+              ticks: { stepSize: 1, color: '#94a3b8' },
+              grid: { color: '#f1f5f9' },
+              angleLines: { color: '#e2e8f0' },
+              pointLabels: { font: { size: 11, weight: 'bold' }, color: '#003366' }
+            }
+          },
+          plugins: { legend: { display: false } }
+        }
+      });
+    }
+
+    function normalizarRespostas(raw) {
+      if (!raw) return {};
+      let obj = raw;
+      if (typeof obj === 'string') {
+        try { obj = JSON.parse(obj); } catch (e) { return {}; }
+      }
+      const normalizado = {};
+      Object.keys(obj).forEach(chave => {
+        const item = obj[chave];
+        if (typeof item === 'object' && item !== null) {
+          normalizado[chave] = {
+            nota: Number(item.nota ?? 0),
+            impacto: Number(item.impacto ?? 2)
+          };
+        } else {
+          normalizado[chave] = {
+            nota: Number(item) || 0,
+            impacto: 2
+          };
+        }
+      });
+      return normalizado;
+    }
+
+    function selecionarDiagnostico(registro) {
+      if (!registro) return;
+      
+      estadoRespostas = normalizarRespostas(registro.respostas);
+      window.estadoRespostas = estadoRespostas;
+
+      const labelRest = document.getElementById('nomeRestauranteAtivo');
+      if (labelRest) {
+        labelRest.textContent = `${registro.nome_restaurante || 'Sem nome'} (${registro.regiao || 'DF'})`;
+      }
+
+      renderizarDashboard();
+      construirFormulario();
+    }
+
+    async function gerarDevolutiva() {
+      const devolutivaEl = document.getElementById('conteudoDevolutiva');
+
+      if (!CHAVE_GEMINI || CHAVE_GEMINI.includes("SUA_NOVA_CHAVE")) {
+        devolutivaEl.innerHTML = `
+          <div class="p-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl text-sm">
+            <p class="font-bold">⚠️ Chave do Gemini ausente:</p>
+            <p class="mt-1">Defina a chave no arquivo <code>geminiConfig.js</code> na raiz ou execute: <code>localStorage.setItem('GEMINI_KEY', 'sua_chave')</code>.</p>
+          </div>
+        `;
+        return;
+      }
+
+      devolutivaEl.innerHTML = `
+        <div class="flex items-center gap-3 text-blue-600 font-semibold py-4">
+          <svg class="animate-spin h-5 w-5" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
+          Conectando ao Gemini e gerando plano de ação 5W2H...
+        </div>
+      `;
+
+      const topLacunas = ultimoResultado.top5Lacunas ? ultimoResultado.top5Lacunas.slice(0, 3) : [];
+      const dadosContexto = topLacunas.map(l => 
+        `- [${l.id}] ${l.nome}: Nota Atual ${l.notaObtida ?? l.nota}/3, Impacto ${l.impacto}, Prioridade ${l.classificacaoPrioridade} (Score: ${l.scorePrioridade}).`
+      ).join('\n');
+
+      const prompt = `
+Você é uma consultora de engenharia de produção do ProdLab (PIBEX/UnB).
+Com base no diagnóstico operacional (IDM-Rest / MMI-Rest):
+- Maturidade Global: ${ultimoResultado.maturidadeGlobal} / 3.00 (${ultimoResultado.interpretacaoGlobal})
+- Cobertura da Visita: ${ultimoResultado.cobertura}%
+
+Principais lacunas para intervenção imediata:
+${dadosContexto}
+
+Redija um relatório devolutivo executivo em formato Markdown:
+1. **Diagnóstico Executivo:** Avaliação da situação operacional e do maior gargalo.
+2. **Plano de Ação 5W2H (3 Intervenções Prioritárias):**
+   Para cada uma das 3 lacunas, estruture:
+   - **O que (What):** Ação prática viável (priorize checklist, ficha técnica, POP ou quadro visual).
+   - **Por que (Why):** Impacto no controle de perdas, qualidade ou clientes.
+   - **Onde (Where):** Setor responsável.
+   - **Quem (Who):** Cargo sugerido.
+   - **Quando (When):** Curto prazo (até 3 meses).
+   - **Como (How):** Passo a passo de implantação mínima.
+3. **Parecer do Extensionista:** Observações para validação humana antes da entrega final ao estabelecimento.
+
+Seja direta, técnica e profissional em Português do Brasil.
+      `;
+
+      try {
+       const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${CHAVE_GEMINI}`;
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+        });
+
+        const data = await response.json();
+        if (data.error) throw new Error(data.error.message);
+
+        if (data.candidates && data.candidates[0].content?.parts[0]?.text) {
+          const textoMarkdown = data.candidates[0].content.parts[0].text;
+          devolutivaEl.innerHTML = window.marked.parse(textoMarkdown);
+        } else {
+          throw new Error("A API não retornou texto.");
+        }
+      } catch (err) {
+        console.error("Erro Gemini:", err);
+        devolutivaEl.innerHTML = `
+          <div class="p-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-sm mb-4">
+            <p class="font-bold">⚠️ Plano de Contingência Ativado (Matriz Determinística):</p>
+          </div>
+          <div class="space-y-4">
+            ${topLacunas.map((item, idx) => `
+              <div class="p-4 bg-white rounded-lg border border-gray-200 shadow-sm">
+                <h4 class="font-bold text-gray-900">${idx + 1}. [${item.id}] ${item.nome} (Score:${item.scorePrioridade})</h4>
+                <p class="text-xs text-gray-600 mt-1"><strong>Ação Mínima Viável:</strong> Implantar rotina padronizada de controle operacional.</p>
+                <p class="text-xs text-gray-500 mt-1"><strong>Horizonte:</strong> Curto Prazo (até 3 meses)</p>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      }
+    }
+
+    // Inicialização do Supabase
+    const badge = document.getElementById('badgeStatus');
+    const select = document.getElementById('selectRestaurantes');
+
+    if (window.supabase && SUPABASE_URL && SUPABASE_ANON_KEY && !SUPABASE_URL.includes("SEU_PROJETO")) {
+      const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+      async function carregarListaDiagnosticos() {
+        if (!select) return;
+        select.innerHTML = '<option value="">Carregando dados...</option>';
+
+        try {
+          const { data, error } = await supabase
+            .from('diagnosticos')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(30);
+
+          if (error) throw error;
+
+          listaDiagnosticos = data || [];
+
+          if (badge) {
+            badge.textContent = "● Supabase Conectado";
+            badge.className = "inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
+          }
+
+          if (listaDiagnosticos.length === 0) {
+            select.innerHTML = '<option value="">Nenhum registro encontrado</option>';
+            return;
+          }
+
+          select.innerHTML = listaDiagnosticos.map((item, index) => {
+            const hora = item.created_at ? new Date(item.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+            const dia = item.created_at ? new Date(item.created_at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '';
+            return `<option value="${item.id || index}">[${dia} ${hora}] ${item.nome_restaurante || 'Sem nome'} - ${item.regiao || 'DF'}</option>`;
+          }).join('');
+
+          selecionarDiagnostico(listaDiagnosticos[0]);
+
+        } catch (err) {
+          console.error("Falha ao carregar lista do Supabase:", err);
+          if (badge) {
+            badge.textContent = "● Erro de Conexão";
+            badge.className = "inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200";
+          }
+          if (select) select.innerHTML = '<option value="">Erro ao buscar histórico</option>';
+        }
+      }
+
+      document.getElementById('selectRestaurantes')?.addEventListener('change', (e) => {
+        const valor = e.target.value;
+        const escolhido = listaDiagnosticos.find((d, idx) => (d.id ? d.id.toString() === valor : idx.toString() === valor));
+        if (escolhido) selecionarDiagnostico(escolhido);
+      });
+
+      document.getElementById('btnRecarregar')?.addEventListener('click', carregarListaDiagnosticos);
+
+      supabase
+        .channel('public:diagnosticos')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'diagnosticos' }, () => {
+          carregarListaDiagnosticos();
+        })
+        .subscribe();
+
+      carregarListaDiagnosticos();
+
+    } else {
+      if (badge) {
+        badge.textContent = "● Modo Local";
+        badge.className = "inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200";
+      }
+      if (select) select.innerHTML = '<option>Modo Local Ativo</option>';
+      renderizarDashboard();
+      construirFormulario();
+    }
+
+    // Exportação em PDF
+    document.getElementById('btnExportarPDF')?.addEventListener('click', () => {
+      const elemento = document.getElementById('relatorioCompleto');
+      window.html2pdf().set({
+        margin: 0.4,
+        filename: 'diagnostico_restaurante_prodlab.pdf',
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2 },
+        jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
+      }).from(elemento).save();
+    });
+
+    document.getElementById('btnGerarIA')?.addEventListener('click', gerarDevolutiva);
+
+    document.getElementById('formDiagnostico')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const selects = document.querySelectorAll('#containerPerguntas select');
+      const novasRespostas = {};
+      selects.forEach(sel => {
+        const id = sel.getAttribute('data-id');
+        const campo = sel.getAttribute('data-campo');
+        if (!novasRespostas[id]) novasRespostas[id] = {};
+        novasRespostas[id][campo] = Number(sel.value);
+      });
+      estadoRespostas = novasRespostas;
+      window.estadoRespostas = estadoRespostas;
+      renderizarDashboard();
+    });
+
+    construirFormulario();
+    renderizarDashboard();
+  </script>
+</body>
+</html>
