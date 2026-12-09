@@ -3,280 +3,109 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Diagnóstico Operacional de Restaurantes • ProdLab UnB</title>
+  <title>Pré-diagnóstico do seu restaurante • ProdLab UnB</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../config.js"></script>
+  <style>.op input:checked + div{border-color:#2563eb;background:#eff6ff;box-shadow:0 0 0 1px #2563eb}</style>
 </head>
-<body class="bg-slate-50 text-slate-800 font-sans min-h-screen py-10 px-4">
-
-  <div class="max-w-3xl mx-auto space-y-8">
-
-    <!-- Cabeçalho ProdLab / UnB -->
-    <header class="bg-white p-8 rounded-3xl shadow-sm border border-slate-200">
-      <div class="flex items-center gap-2 mb-3">
-        <span class="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800">
-          Pesquisa de Extensão Universitária
-        </span>
-        <span class="text-xs text-slate-400 font-medium">UnB • ProdLab</span>
-      </div>
-      <h1 class="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">
-        Diagnóstico de Eficiência Operacional
-      </h1>
-      <p class="text-slate-600 mt-2 text-sm leading-relaxed">
-        Responda às questões abaixo sobre a rotina real do seu estabelecimento. As informações são confidenciais e serão analisadas pelos pesquisadores do <strong>Laboratório de Engenharia de Produção e Qualidade (ProdLab/UnB)</strong> para emissão gratuita do seu plano de melhorias.
-      </p>
-      <div class="mt-4 pt-4 border-t border-slate-100 flex items-center text-xs text-slate-500 gap-4">
-        <span>⏱️ Tempo estimado: <strong>4 minutos</strong></span>
-        <span>🔒 Dados protegidos</span>
-      </div>
+<body class="bg-slate-50 text-slate-800 font-sans">
+  <div class="max-w-3xl mx-auto p-4 md:p-8 space-y-6">
+    <header class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800">ProdLab • UnB • Extensão</span>
+      <h1 class="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Pré-diagnóstico de gestão do seu restaurante</h1>
+      <p class="text-sm text-slate-600">São 24 perguntas rápidas (cerca de 10 minutos). Marque a opção mais próxima da rotina <strong>real</strong> do restaurante hoje. Não existe resposta certa. Se não souber, marque "Não sei / não se aplica".</p>
+      <p class="text-xs text-slate-500">Esta é uma autoavaliação. Na visita técnica, a equipe da UnB conversa com vocês e observa a operação para chegar ao diagnóstico final.</p>
     </header>
 
-    <!-- Formulário -->
-    <form id="formRestaurante" class="space-y-6">
-
-      <!-- Identificação -->
-      <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-        <h2 class="text-base font-bold text-slate-900 border-b border-slate-100 pb-2">
-          Dados do Estabelecimento
-        </h2>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-          <div>
-            <label class="block text-slate-700 font-semibold mb-1">Nome do Restaurante / Bar:</label>
-            <input type="text" id="nomeRestaurante" required placeholder="Ex: Restaurante Sabor do Cerrado" class="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
-          </div>
-          <div>
-            <label class="block text-slate-700 font-semibold mb-1">Região Administrativa (DF):</label>
-            <input type="text" id="regiaoRestaurante" required placeholder="Ex: Asa Norte, Águas Claras, Gama..." class="w-full px-3 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
-          </div>
-        </div>
+    <form id="form" class="space-y-6">
+      <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm grid md:grid-cols-2 gap-4">
+        <label class="block"><span class="text-sm font-semibold">Nome do restaurante *</span>
+          <input id="nome" required class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl" placeholder="Ex.: Restaurante Sabor do Cerrado"></label>
+        <label class="block"><span class="text-sm font-semibold">Região *</span>
+          <input id="regiao" required class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl" placeholder="Ex.: Gama"></label>
+        <label class="block md:col-span-2"><span class="text-sm font-semibold">Seu nome e função (opcional)</span>
+          <input id="respondente" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl" placeholder="Ex.: Ana, proprietária"></label>
       </div>
-
-      <!-- Container das Perguntas -->
-      <div id="containerPerguntasAmigaveis" class="space-y-6"></div>
-
-      <!-- Botão de Envio -->
-      <div class="p-6 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
-        <p class="text-xs text-slate-500 max-w-md">
-          Ao clicar em enviar, suas respostas serão transmitidas em tempo real para a bancada de análise do ProdLab/UnB.
-        </p>
-        <button id="btnEnviar" type="submit" class="w-full md:w-auto px-8 py-3.5 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap">
-          <span>Enviar para Análise do ProdLab</span>
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
-          </svg>
-        </button>
+      <div id="perguntas" class="space-y-6"></div>
+      <label class="flex items-start gap-2 text-sm bg-white p-4 rounded-2xl border border-slate-200">
+        <input id="consentimento" type="checkbox" required class="mt-1">
+        <span>Autorizo o uso destas respostas pelo ProdLab/UnB para fins de diagnóstico, ensino e pesquisa. Resultados publicados não identificarão o restaurante.</span>
+      </label>
+      <div class="flex flex-col md:flex-row items-center justify-between gap-3">
+        <span id="contador" class="text-sm text-slate-500"></span>
+        <button id="btnEnviar" type="submit" class="w-full md:w-auto px-8 py-3.5 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-xl shadow-lg">Enviar para o ProdLab</button>
       </div>
-
     </form>
-
   </div>
 
-  <script>
-    const perguntasOperacionais = [
-      {
-        id: "A1.1",
-        macro: "1. Conhecimento de Mercado e Clientes",
-        enunciado: "Como o restaurante avalia o perfil dos clientes e a concorrência local?",
-        opcoes: [
-          { valor: 0, texto: "Não realizamos pesquisas nem acompanhamos concorrentes; decidimos pela intuição." },
-          { valor: 1, texto: "Conversamos de forma informal com clientes frequentes, mas sem anotações ou dados registrados." },
-          { valor: 2, texto: "Realizamos pesquisas periódicas de satisfação e monitoramos preços e cardápios de concorrentes." },
-          { valor: 3, texto: "Analisamos dados digitais frequentes (avaliações online, NPS, perfil de consumo) para orientar o negócio." }
-        ]
-      },
-      {
-        id: "A2.1",
-        macro: "2. Cardápio e Fichas Técnicas",
-        enunciado: "Como as receitas, porções e ingredientes são padronizados na sua cozinha?",
-        opcoes: [
-          { valor: 0, texto: "Os cozinheiros fazem tudo de cabeça; não temos receitas escritas ou pesagens." },
-          { valor: 1, texto: "Temos algumas anotações em caderno ou receitas soltas, mas nem sempre a equipe segue." },
-          { valor: 2, texto: "Temos fichas técnicas impressas com quantidades exatas, fotos e modo de preparo de todos os pratos." },
-          { valor: 3, texto: "Fichas técnicas 100% digitais com custo exato de cada prato (CMV) atualizado automaticamente." }
-        ]
-      },
-      {
-        id: "A3.1",
-        macro: "3. Compras e Estoque",
-        enunciado: "Como é calculada a quantidade de compras e insumos para a semana?",
-        opcoes: [
-          { valor: 0, texto: "Compramos quando vemos que algo acabou ou quando o cozinheiro avisa em cima da hora." },
-          { valor: 1, texto: "Compramos no 'olhômetro' ou com base no que sobrou na geladeira no dia anterior." },
-          { valor: 2, texto: "Temos uma lista semanal de compras baseada em estoque mínimo e conferência física programada." },
-          { valor: 3, texto: "Gestão integrada no sistema: compras disparadas pelo histórico de consumo com estoque de segurança." }
-        ]
-      },
-      {
-        id: "A4.1",
-        macro: "4. Pré-Preparo e Cozinha (Mise en Place)",
-        enunciado: "Como a cozinha planeja o que deve ser cortado, cozido ou preparado antes de abrir as portas?",
-        opcoes: [
-          { valor: 0, texto: "Preparamos os alimentos na correria, muitas vezes durante o próprio atendimento ao cliente." },
-          { valor: 1, texto: "Cada cozinheiro adianta o que lembra ou o que acha que vai sair mais no dia." },
-          { valor: 2, texto: "Existe uma lista diária de pré-preparo (mise en place) definida pelo chef antes de ligar os fogões." },
-          { valor: 3, texto: "Programação diária puxada pela previsão de vendas do dia da semana, com metas e horários de corte." }
-        ]
-      },
-      {
-        id: "A5.1",
-        macro: "5. Vendas e Salão / Delivery",
-        enunciado: "Como é feita a gestão dos pedidos entre salão, balcão e aplicativos de entrega?",
-        opcoes: [
-          { valor: 0, texto: "Pedidos anotados em papel ou comandas manuais; acontecem erros frequentes na entrega dos pratos." },
-          { valor: 1, texto: "Temos sistema para registrar vendas, mas em dias cheios a equipe se perde nos pedidos de delivery e mesa." },
-          { valor: 2, texto: "Pedidos integrados via sistema ou impressoras separadas na cozinha, com fluxo organizado." },
-          { valor: 3, texto: "Painel de pedidos eletrônicos (KDS) com tempos de preparo monitorados e alta integração em tempo real." }
-        ]
-      },
-      {
-        id: "A6.1",
-        macro: "6. Atendimento e Experiência do Cliente",
-        enunciado: "Como o atendimento do salão e o tempo de entrega são organizados?",
-        opcoes: [
-          { valor: 0, texto: "Não há padrão; o cliente espera conforme a demanda e reclamações são tratadas na hora de forma improvisada." },
-          { valor: 1, texto: "A equipe é orientada verbalmente a ser simpática e ágil, mas não há medição de tempos de espera." },
-          { valor: 2, texto: "Temos padrão de atendimento (boas-vindas, pedidos, fechamento de conta) e tempos máximos combinados." },
-          { valor: 3, texto: "Protocolos claros de hospitalidade, resolução rápida de insatisfações e auditoria contínua da experiência." }
-        ]
-      },
-      {
-        id: "A7.1",
-        macro: "7. Equipe e Capacitação",
-        enunciado: "Como novos funcionários são integrados e treinados na operação?",
-        opcoes: [
-          { valor: 0, texto: "O funcionário começa trabalhando direto e aprende sozinho na prática olhando os outros." },
-          { valor: 1, texto: "Passamos instruções verbais no primeiro dia, sem manuais ou acompanhamento estruturado." },
-          { valor: 2, texto: "Temos checklist de integração e treinamento prático supervisionado antes do colaborador assumir o posto." },
-          { valor: 3, texto: "Programa contínuo de treinamento, plano de carreira claro e avaliação formal de desempenho por função." }
-        ]
-      },
-      {
-        id: "A8.1",
-        macro: "8. Controle de Custos e Números da Operação",
-        enunciado: "Quais indicadores e números você acompanha com regularidade para tomar decisões?",
-        opcoes: [
-          { valor: 0, texto: "Apenas o saldo da conta bancária no fim do mês; não sei com exatidão o custo real de cada prato." },
-          { valor: 1, texto: "Anotamos entradas e saídas de caixa, mas não calculamos desperdício nem CMV detalhado." },
-          { valor: 2, texto: "Acompanhamos faturamento, CMV (Custo de Mercadoria Vendida) e pesamos sobras/desperdício regularmente." },
-          { valor: 3, texto: "Reuniões mensais com painel de indicadores (DRE operacional, tíquete médio, CMV e produtividade por funcionário)." }
-        ]
-      }
-    ];
+  <script type="module">
+    import CFG from '../src/config/mmiRestData.js';
 
-    function montarPerguntas() {
-      const el = document.getElementById('containerPerguntasAmigaveis');
-      if (!el) return;
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const el = document.getElementById('perguntas');
+    el.innerHTML = CFG.dimensoes.map((d) => `
+      <section class="space-y-3">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-blue-700 px-1">${d.id.replace('A', '')}. ${esc(d.nome)}</h2>
+        ${CFG.praticas.filter((p) => p.dimensao === d.id).map((p) => `
+          <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+            <h3 class="font-bold text-slate-900">${esc(p.pergunta)}</h3>
+            ${['0', '1', '2', '3', 'N/A'].map((n) => `
+              <label class="op block cursor-pointer">
+                <input type="radio" name="${p.id}" value="${n}" required class="sr-only">
+                <div class="p-3 rounded-xl border border-slate-200 hover:border-blue-300 text-sm text-slate-700">${n === 'N/A' ? '<em>Não sei / não se aplica</em>' : esc(p.rubricas[n])}</div>
+              </label>`).join('')}
+          </div>`).join('')}
+      </section>`).join('');
 
-      let html = '';
-      for (let i = 0; i < perguntasOperacionais.length; i++) {
-        const p = perguntasOperacionais[i];
-        let opcoesHtml = '';
-        for (let j = 0; j < p.opcoes.length; j++) {
-          const op = p.opcoes[j];
-          opcoesHtml += `
-            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 cursor-pointer transition-all">
-              <input type="radio" name="${p.id}" value="${op.valor}" required class="mt-1 text-blue-600 focus:ring-blue-500">
-              <span class="text-sm text-slate-700 leading-snug">${op.texto}</span>
-            </label>
-          `;
-        }
+    const atualizar = () => {
+      const n = CFG.praticas.filter((p) => document.querySelector(`input[name="${p.id}"]:checked`)).length;
+      document.getElementById('contador').textContent = `${n} de ${CFG.praticas.length} respondidas`;
+    };
+    document.addEventListener('change', atualizar); atualizar();
 
-        html += `
-          <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-            <div>
-              <span class="text-xs font-bold uppercase tracking-wider text-blue-700 font-mono">${p.macro}</span>
-              <h3 class="text-base font-bold text-slate-900 mt-1">${p.enunciado}</h3>
-            </div>
-            <div class="space-y-2 mt-3">
-              ${opcoesHtml}
-            </div>
-          </div>
-        `;
-      }
-      el.innerHTML = html;
-    }
-
-    montarPerguntas();
-
-    document.getElementById('formRestaurante').addEventListener('submit', async (e) => {
+    document.getElementById('form').addEventListener('submit', async (e) => {
       e.preventDefault();
-
-      const btnEnviar = document.getElementById('btnEnviar');
-      btnEnviar.disabled = true;
-      btnEnviar.innerHTML = `
-        <svg class="animate-spin h-5 w-5 mr-2 inline" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg>
-        Transmitindo dados...
-      `;
-
-      const respostasMapeadas = {};
-      const impactosPadrao = {
-        "A1.1": 3, "A2.1": 3, "A3.1": 2, "A4.1": 3,
-        "A5.1": 2, "A6.1": 3, "A7.1": 3, "A8.1": 3
-      };
-
-      for (let i = 0; i < perguntasOperacionais.length; i++) {
-        const p = perguntasOperacionais[i];
-        const radio = document.querySelector(`input[name="${p.id}"]:checked`);
-        respostasMapeadas[p.id] = {
-          nota: radio ? Number(radio.value) : 0,
-          impacto: impactosPadrao[p.id] || 2
-        };
-      }
-
+      const btn = document.getElementById('btnEnviar');
+      btn.disabled = true; btn.textContent = 'Enviando…';
+      const respostas = {};
+      CFG.praticas.forEach((p) => {
+        const v = document.querySelector(`input[name="${p.id}"]:checked`)?.value;
+        respostas[p.id] = { nota: v === 'N/A' ? 'N/A' : v === undefined ? null : Number(v) };
+      });
       const payload = {
-        nome_restaurante: document.getElementById('nomeRestaurante').value.trim() || 'Restaurante Demonstrativo',
-        regiao: document.getElementById('regiaoRestaurante').value.trim() || 'Brasília - DF',
-        respostas: respostasMapeadas
+        nome_restaurante: document.getElementById('nome').value.trim(),
+        regiao: document.getElementById('regiao').value.trim(),
+        respostas,
+        origem: 'autoavaliacao'
       };
-
-      localStorage.setItem('prodlab_coleta_ativa', JSON.stringify(payload));
+      respostas._respondente = { nota: null, texto: document.getElementById('respondente').value.trim() };
+      localStorage.setItem('prodlab_autoavaliacao_enviada', JSON.stringify(payload));
 
       const cfg = window.APP_CONFIG || {};
-      let supabaseUrl = (cfg.SUPABASE_URL || 'https://iqtleuisagjtqcekafec.supabase.co').replace(/\/rest\/v1\/?$/, '').replace(/\/$/, '');
-      const supabaseKey = cfg.SUPABASE_ANON_KEY || 'SUA_ANON_KEY_AQUI'; // cole sua anon key se config.js falhar
-
+      const url = (cfg.SUPABASE_URL || '').split('/rest/v1')[0].replace(/\/+$/, '');
+      const chave = cfg.SUPABASE_ANON_KEY || '';
       try {
-        if (!window.supabase) {
-          throw new Error("Biblioteca Supabase JS não foi carregada.");
+        if (!window.supabase || !url || !chave) throw new Error('Servidor não configurado (config.js ausente).');
+        const cliente = window.supabase.createClient(url, chave);
+        let { error } = await cliente.from('diagnosticos').insert([payload]);
+        if (error && /column|coluna|schema cache/i.test(error.message || '')) {
+          const { origem, ...basico } = payload;
+          ({ error } = await cliente.from('diagnosticos').insert([basico]));
         }
-
-        const client = window.supabase.createClient(supabaseUrl, supabaseKey);
-        
-        // Executa a inserção e captura a resposta explicitamente
-        const { data, error } = await client.from('diagnosticos').insert([payload]).select();
-
-        if (error) {
-          console.error("Erro retornado pelo Supabase:", error);
-          alert("Falha ao salvar no banco de dados:\n" + error.message);
-          btnEnviar.disabled = false;
-          btnEnviar.innerHTML = `<span>Enviar para Análise do ProdLab</span>`;
-          return; // Não avança para a tela de sucesso se deu erro
-        }
-
-        console.log("Sucesso no envio para o Supabase:", data);
+        if (error) throw error;
       } catch (err) {
-        console.error("Exceção capturada no envio:", err);
-        alert("Erro de conexão com o servidor:\n" + err.message);
-        btnEnviar.disabled = false;
-        btnEnviar.innerHTML = `<span>Enviar para Análise do ProdLab</span>`;
+        console.error(err);
+        alert('Não foi possível enviar agora: ' + err.message + '\nSuas respostas ficaram salvas neste aparelho. Tente novamente mais tarde.');
+        btn.disabled = false; btn.textContent = 'Enviar para o ProdLab';
         return;
       }
-
-      document.getElementById('formRestaurante').innerHTML = `
+      document.getElementById('form').innerHTML = `
         <div class="bg-white p-10 rounded-3xl border border-emerald-100 shadow-sm text-center space-y-4">
-          <div class="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-3xl font-bold">
-            ✓
-          </div>
-          <h2 class="text-2xl font-black text-slate-900">Diagnóstico Enviado com Sucesso!</h2>
-          <p class="text-slate-600 text-sm max-w-md mx-auto leading-relaxed">
-            Os dados do seu estabelecimento já foram recebidos pela bancada do <strong>ProdLab (UnB)</strong> e o painel em tempo real está processando os resultados.
-          </p>
-          <div class="pt-4 border-t border-slate-100 text-xs text-slate-400">
-            Agradecemos a sua participação nesta pesquisa de extensão universitária.
-          </div>
-        </div>
-      `;
+          <div class="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-3xl font-bold">✓</div>
+          <h2 class="text-2xl font-black text-slate-900">Respostas enviadas. Obrigado!</h2>
+          <p class="text-slate-600 text-sm max-w-md mx-auto">A equipe do <strong>ProdLab (UnB)</strong> vai usar este pré-diagnóstico para preparar a visita técnica.</p>
+        </div>`;
     });
   </script>
 </body>
