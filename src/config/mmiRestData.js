@@ -16,6 +16,66 @@ export const MMI_REST_CONFIG = {
     { id: 'A7', nome: 'Gerenciar recursos e infraestrutura', projeto: 'PR07' },
     { id: 'A8', nome: 'Controlar desempenho e promover melhorias', projeto: 'PR08' }
   ],
+  escala: {
+    0: 'Não identificado',
+    1: 'Informal',
+    2: 'Estruturado',
+    3: 'Gerenciado',
+    'N/A': 'Não avaliado / não se aplica'
+  },
+  // Faixas usadas na planilha IDM-Rest (Dashboard e Sintese_Relatorio)
+  interpretacao: [
+    { ate: 0.75, rotulo: 'Muito incipiente' },
+    { ate: 1.5, rotulo: 'Predominantemente informal' },
+    { ate: 2.25, rotulo: 'Em estruturação' },
+    { ate: Infinity, rotulo: 'Gerenciada' }
+  ],
+  horizontes: [
+    { id: 'Curto prazo', descricao: 'Até ~3 meses: checklist, ficha, treinamento, reorganização, procedimento.' },
+    { id: 'Médio prazo', descricao: '3–6 meses: revisão de cardápio, sistema de estoque, programa de treinamento, manutenção preventiva.' },
+    { id: 'Posterior', descricao: 'Depende da estabilização de outros processos: integração de sistemas, dashboards, mudanças físicas.' }
+  ],
+  statusAcao: ['Não iniciada', 'Planejada', 'Em andamento', 'Concluída'],
+  // Portfólio PR01–PR08 (aba Portfolio da planilha / ROAD-Rest)
+  projetos: [
+    { id: 'PR01', dimensao: 'A1', nome: 'Direção e organização da gestão', foco: 'Organizar conceito, metas, papéis e coordenação.' },
+    { id: 'PR02', dimensao: 'A2', nome: 'Cardápio, fichas técnicas e custos', foco: 'Padronizar produtos e melhorar decisões sobre custos e mix.' },
+    { id: 'PR03', dimensao: 'A3', nome: 'Compras, estoque e perdas', foco: 'Estruturar fornecedores, recebimento, estoque e perdas.' },
+    { id: 'PR04', dimensao: 'A4', nome: 'Produção, qualidade e higiene', foco: 'Planejar e padronizar produção, qualidade e segurança.' },
+    { id: 'PR05', dimensao: 'A5', nome: 'Vendas, reservas e pedidos', foco: 'Organizar canais, capacidade, comandas e transmissão dos pedidos.' },
+    { id: 'PR06', dimensao: 'A6', nome: 'Atendimento e experiência do cliente', foco: 'Padronizar serviço e tratamento de solicitações e problemas.' },
+    { id: 'PR07', dimensao: 'A7', nome: 'Pessoas, infraestrutura e recursos', foco: 'Desenvolver pessoas e assegurar recursos físicos e tecnológicos.' },
+    { id: 'PR08', dimensao: 'A8', nome: 'Indicadores e melhoria contínua', foco: 'Medir desempenho, analisar problemas e sustentar melhorias.' }
+  ],
+  // Ondas do ROAD-Rest V1.0
+  ondas: [
+    { id: 1, nome: 'Onda 1 — Organizar os fundamentos', objetivo: 'Criar fundamentos mínimos de gestão e controle.', projetos: ['PR01', 'PR02', 'PR03', 'PR07'],
+      gate: 'Responsabilidades claras, itens prioritários do cardápio padronizados, estoque com controle básico, recebimento organizado, recursos críticos identificados e registros básicos existentes (práticas fundamentais em nível 2).' },
+    { id: 2, nome: 'Onda 2 — Padronizar a operação', objetivo: 'Transformar práticas informais em rotinas repetíveis.', projetos: ['PR02', 'PR03', 'PR04', 'PR05', 'PR06', 'PR07'],
+      gate: 'Padrão de produção, higiene mínima, pedido rastreável, rotina de atendimento, tratamento de reclamações e práticas essenciais documentadas.' },
+    { id: 3, nome: 'Onda 3 — Integrar os processos', objetivo: 'Conectar cardápio, estoque, produção, pedidos e atendimento.', projetos: ['PR02', 'PR03', 'PR04', 'PR05', 'PR06', 'PR07'],
+      gate: 'Compras consideram estoque e produção; produção considera demanda; pedidos chegam corretamente à cozinha; ocorrências retornam à gestão; vendas influenciam o cardápio.' },
+    { id: 4, nome: 'Onda 4 — Medir e melhorar', objetivo: 'Utilizar dados, problemas e resultados para aprender.', projetos: ['PR08'],
+      gate: 'Poucos indicadores acompanhados, problemas registrados, causas analisadas, ações acompanhadas e padrões atualizados.' }
+  ],
+  // Indicadores sugeridos no ROAD-Rest, por dimensão (A1 e A8 completados para o formulário)
+  indicadoresSugeridos: {
+    A1: ['metas atingidas no mês', 'reuniões de coordenação realizadas'],
+    A2: ['itens mais vendidos', 'itens menos vendidos', 'margem por item', 'custo dos alimentos (CMV)'],
+    A3: ['valor das perdas/semana', 'rupturas de estoque', 'produtos vencidos'],
+    A4: ['desperdício', 'retrabalho', 'tempo de preparo'],
+    A5: ['faturamento', 'ticket médio', 'número de clientes', 'erros de pedido'],
+    A6: ['tempo de espera', 'reclamações', 'satisfação'],
+    A7: ['custo dos alimentos', 'receita', 'margem', 'horas de treinamento'],
+    A8: ['ações concluídas no prazo', 'problemas registrados e tratados']
+  },
+  regraDidatica: 'Diagnosticar 24 práticas → selecionar 5 lacunas → escolher 3 melhorias → posicioná-las no roadmap. Antes de sugerir ERP, BI ou automação, priorizar checklist, ficha técnica, quadro visual, planilha, treinamento, rotina ou reorganização de processo.',
+  dependencias: [
+    { nome: 'Cardápio → Compras/Estoque', origem: 'PR02', destino: 'PR03', texto: 'Fichas técnicas ajudam a determinar ingredientes, quantidades e padrões de compra.' },
+    { nome: 'Estoque → Produção', origem: 'PR03', destino: 'PR04', texto: 'Planejamento da produção depende de disponibilidade confiável de insumos.' },
+    { nome: 'Pedidos → Produção → Atendimento', origem: 'PR05', destino: 'PR04 / PR06', texto: 'A informação do pedido precisa chegar corretamente à cozinha e retornar ao serviço.' },
+    { nome: 'Processos → Indicadores', origem: 'PR01–PR07', destino: 'PR08', texto: 'Indicadores úteis dependem de registros gerados por processos minimamente organizados.' }
+  ],
   praticas: [
     {
         "id": "A1.1",
@@ -451,3 +511,5 @@ export const MMI_REST_CONFIG = {
     }
 ]
 };
+
+export default MMI_REST_CONFIG;
