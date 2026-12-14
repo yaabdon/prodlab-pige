@@ -11,6 +11,7 @@ let diag = null;
 let resultado = null;
 let radar = null;
 let supa = null;
+let sessao = null;
 let abaAtual = 'ficha';
 let timerSalvar = null;
 
@@ -45,13 +46,13 @@ function agendarSalvar() {
 
 function atualizarSalvoEm() {
   const d = new Date(diag.atualizadoEm);
-  $('#salvoEm').textContent = `Salvo neste navegador às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` + (diag.remoteId ? ' • também na nuvem' : '');
+  $('#salvoEm').textContent = `✓ Salvo automaticamente às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` + (diag.remoteId ? ' (e na nuvem)' : '');
 }
 
 // ---------------- Seletor de restaurantes ----------------
 function atualizarSeletor() {
-  const lista = S.listarLocais();
-  $('#selDiagnostico').innerHTML = lista.map((d) => `<option value="${esc(d.id)}" ${d.id === diag.id ? 'selected' : ''}>${esc(d.ficha?.nome || 'Sem nome')}${d.ficha?.dataVisita ? ' — ' + esc(d.ficha.dataVisita.split('-').reverse().join('/')) : ''}</option>`).join('');
+  $('#tituloRestaurante').textContent = diag.ficha.nome?.trim() || 'Novo restaurante (sem nome)';
+  document.title = `${diag.ficha.nome?.trim() || 'Diagnóstico'} • ProdLab UnB`;
 }
 
 function abrir(d) {
@@ -106,8 +107,8 @@ function renderFicha() {
       ${campo('Endereço (opcional)', 'endereco')}
       ${campo('Data da visita', 'dataVisita', 'date')}
       ${campo('Equipe de estudantes', 'equipe', 'text', 'placeholder="Nomes separados por vírgula"')}
-      ${campo('Pessoa(s) entrevistada(s)', 'entrevistados')}
-      ${campo('Função do entrevistado', 'funcao', 'text', 'placeholder="Proprietário, gerente, cozinheiro..."')}
+      ${campo('Nome de quem foi entrevistado', 'entrevistados', 'text', 'placeholder="Ex.: Ana, João"')}
+      ${campo('Cargo de quem foi entrevistado', 'funcao', 'text', 'placeholder="Proprietário, gerente, cozinheiro..."')}
       <div class="grid grid-cols-2 gap-4">
         ${campo('Nº aprox. de funcionários', 'funcionarios', 'number', 'min="0"')}
         ${campo('Nº aprox. de lugares', 'lugares', 'number', 'min="0"')}
@@ -129,9 +130,44 @@ function renderFicha() {
       <label class="flex items-start gap-2 text-sm"><input type="checkbox" data-ficha-bool="anonimizar" ${f.anonimizar ? 'checked' : ''} class="mt-1">
         <span>Em apresentações e relatórios agregados, <strong>não identificar</strong> o estabelecimento pelo nome.</span></label>
     </div>
+    ${blocoLinkAutoavaliacao()}
     <div class="flex justify-end"><button data-ir="coleta" class="px-5 py-2.5 bg-blue-700 text-white font-semibold rounded-xl hover:bg-blue-800">Começar a coleta →</button></div>
   </div>`;
+  desenharQR();
 }
+
+// ---------------- Link da autoavaliação (QR + WhatsApp) ----------------
+function linkAutoavaliacao() {
+  const u = new URL('../responder/', location.href);
+  if (diag.ficha.nome) u.searchParams.set('r', diag.ficha.nome);
+  if (diag.ficha.regiao) u.searchParams.set('regiao', diag.ficha.regiao);
+  u.searchParams.set('ref', diag.id);
+  return u.toString();
+}
+function blocoLinkAutoavaliacao() {
+  const url = linkAutoavaliacao();
+  const msg = `Olá! Aqui é a equipe do ProdLab/UnB. Obrigada pela visita! Este é o questionário de autoavaliação do ${diag.ficha.nome || 'restaurante'} (cerca de 15 minutos, pode parar e continuar depois): ${url}`;
+  return `<div class="p-4 rounded-xl bg-blue-50 border border-blue-100 flex flex-col sm:flex-row gap-4 items-start">
+      <div id="qrAuto" class="bg-white p-2 rounded-lg shrink-0" aria-label="QR code da autoavaliação" role="img"></div>
+      <div class="space-y-2 min-w-0">
+        <h3 class="font-bold text-blue-900">Autoavaliação para o dono preencher</h3>
+        <p class="text-sm text-blue-900">Mostre o QR code ou mande o link no WhatsApp no fim da visita. A resposta chega já ligada a este restaurante.</p>
+        <p class="text-xs text-gray-600 break-all" id="linkAutoTxt">${esc(url)}</p>
+        <div class="flex flex-wrap gap-2">
+          <button id="btnCopiarLink" class="px-3 py-2 text-sm font-semibold rounded-xl bg-white border border-blue-200 hover:bg-blue-100">Copiar link</button>
+          <a class="px-3 py-2 text-sm font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Enviar no WhatsApp</a>
+        </div>
+      </div>
+    </div>`;
+}
+function desenharQR() {
+  const el = $('#qrAuto'); if (!el) return;
+  if (!window.qrcode) { el.innerHTML = '<span class="text-xs text-gray-500 p-2 block w-32">QR indisponível sem internet. Use o link.</span>'; return; }
+  const qr = window.qrcode(0, 'M'); qr.addData(linkAutoavaliacao()); qr.make();
+  el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  const svg = el.querySelector('svg'); if (svg) { svg.setAttribute('width', '140'); svg.setAttribute('height', '140'); }
+}
+let _tQR; function atualizarQRDebounce() { clearTimeout(_tQR); _tQR = setTimeout(() => { const t = $('#linkAutoTxt'); if (t) t.textContent = linkAutoavaliacao(); desenharQR(); }, 500); }
 
 // ---------------- 2. Coleta ----------------
 function cartaoPratica(p) {
@@ -234,7 +270,7 @@ function atualizarProgresso() {
   const pct = Math.round((respondidas / CFG.praticas.length) * 100);
   const t = $('#progressoTexto'); if (t) t.textContent = `${respondidas}/24 (${pct}%)`;
   const b = $('#progressoBarra'); if (b) b.style.width = pct + '%';
-  $('#progressoAba').textContent = `${respondidas}/24`;
+  $('#progressoAba').textContent = `${respondidas} de 24`;
   CFG.dimensoes.forEach((d) => {
     const el = document.querySelector(`[data-dimprog="${d.id}"]`);
     if (!el) return;
@@ -544,14 +580,14 @@ async function renderArquivo() {
   <div class="space-y-5">
     <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="font-bold text-gray-900">Diagnósticos neste navegador (${locais.length})</h2>
+        <h2 class="font-bold text-gray-900">Meus diagnósticos (${locais.length})</h2>
         <div class="flex flex-wrap gap-2">
           <button id="btnExportar" class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50">Exportar atual (JSON)</button>
           <label class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50 cursor-pointer">Importar JSON<input id="inpImportar" type="file" accept=".json,application/json" class="hidden"></label>
           <button id="btnExportarTodos" class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50">Exportar todos (CSV)</button>
         </div>
       </div>
-      <p class="text-xs text-gray-500">Os dados ficam no navegador deste aparelho. Exporte o JSON depois de cada visita como cópia de segurança.</p>
+      <p class="text-xs text-gray-500">Clique em <strong>abrir</strong> para trocar de restaurante. Os dados ficam no navegador deste aparelho: exporte o JSON depois de cada visita como cópia de segurança.</p>
       <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-xs text-gray-500 border-b"><th class="py-2">Restaurante</th><th>Visita</th><th>Coleta</th><th>Maturidade</th><th></th></tr></thead><tbody>
       ${locais.map((d) => { const rr = avaliarRestaurante(CFG, d.respostas); return `<tr class="border-b border-gray-50 ${d.id === diag.id ? 'bg-blue-50/50' : ''}">
         <td class="py-2 font-semibold">${esc(d.ficha?.nome || 'Sem nome')}${d.remoteId ? ' <span class="text-[10px] text-emerald-700">☁</span>' : ''}</td><td>${esc((d.ficha?.dataVisita || '').split('-').reverse().join('/'))}</td>
@@ -562,13 +598,24 @@ async function renderArquivo() {
     <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="font-bold text-gray-900">Nuvem (Supabase)</h2>
-        <div class="flex gap-2"><button id="btnSalvarNuvem" class="px-3 py-2 text-sm font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" ${supa ? '' : 'disabled'}>Salvar atual na nuvem</button>
-        <button id="btnListarNuvem" class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50 disabled:opacity-40" ${supa ? '' : 'disabled'}>Atualizar lista</button></div>
+        <div class="flex gap-2"><button id="btnSalvarNuvem" class="px-3 py-2 text-sm font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" ${supa && sessao ? '' : 'disabled'}>Salvar atual na nuvem</button>
+        <button id="btnListarNuvem" class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50 disabled:opacity-40" ${supa && sessao ? '' : 'disabled'}>Atualizar lista</button></div>
       </div>
-      <div id="listaNuvem" class="text-sm text-gray-500">${supa ? 'Carregando…' : 'Supabase não configurado (crie <code>config.js</code> na raiz a partir de <code>public/configExample.js</code>). O painel funciona normalmente só com o navegador.'}</div>
+      ${supa && sessao ? `<p class="text-xs text-gray-500">Conectada como <strong>${esc(sessao.user?.email)}</strong> · <button id="btnSair" class="text-blue-700 font-semibold">sair</button></p>` : ''}
+      <div id="listaNuvem" class="text-sm text-gray-500">${!supa ? 'Supabase não configurado (crie <code>config.js</code> na raiz a partir de <code>public/configExample.js</code>). O painel funciona normalmente só com o navegador.' : sessao ? 'Carregando…' : formLogin()}</div>
     </div>
   </div>`;
-  if (supa) listarNuvem();
+  if (supa && sessao) listarNuvem();
+}
+
+function formLogin() {
+  return `<form id="fLogin" class="space-y-3 max-w-sm">
+    <p class="text-gray-600">Entre para ver as autoavaliações enviadas e salvar na nuvem.</p>
+    <label class="block"><span class="text-xs font-semibold text-gray-500">E-mail</span><input id="loginEmail" type="email" autocomplete="username" required class="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl"></label>
+    <label class="block"><span class="text-xs font-semibold text-gray-500">Senha</span><input id="loginSenha" type="password" autocomplete="current-password" required class="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl"></label>
+    <button class="px-4 py-2 text-sm font-semibold rounded-xl bg-blue-700 text-white hover:bg-blue-800">Entrar</button>
+    <p id="loginErro" class="text-rose-600 text-sm" role="alert"></p>
+  </form>`;
 }
 
 async function listarNuvem() {
@@ -622,8 +669,18 @@ function ligarEventos() {
       return;
     }
     if (t.id === 'btnListarNuvem') return listarNuvem();
+    if (t.id === 'btnCopiarLink') { try { await navigator.clipboard.writeText(linkAutoavaliacao()); toast('Link copiado'); } catch { prompt('Copie o link:', linkAutoavaliacao()); } return; }
+    if (t.id === 'btnSair') { await supa.auth.signOut(); sessao = null; return renderArquivo(); }
     if (t.dataset.abrirNuvem !== undefined) {
       const linha = window._linhasNuvem?.[Number(t.dataset.abrirNuvem)]; if (!linha) return;
+      const refAuto = !linha.dados && S.refDaLinha(linha);
+      const alvo = refAuto && S.listarLocais().find((d) => d.id === refAuto);
+      if (alvo) {
+        const auto = S.deLinhaRemota(linha).autoavaliacao;
+        if (alvo.autoavaliacao && alvo.autoavaliacao.origemId !== linha.id && !confirm('Este restaurante já tem uma autoavaliação ligada. Trocar por esta?')) { abrir(alvo); return mostrarAba('coleta'); }
+        alvo.autoavaliacao = auto; S.salvarLocal(alvo); abrir(alvo); mostrarAba('coleta');
+        return toast('Autoavaliação ligada a ' + (alvo.ficha?.nome || 'este restaurante'));
+      }
       const existente = S.listarLocais().find((d) => d.remoteId === linha.id);
       if (existente && !confirm('Já existe uma cópia local deste registro. Substituir pela versão da nuvem?')) { abrir(existente); return mostrarAba('ficha'); }
       const d = S.deLinhaRemota(linha); if (existente) d.id = existente.id;
@@ -633,14 +690,22 @@ function ligarEventos() {
 
   document.addEventListener('input', onEdicao);
   document.addEventListener('change', onEdicao);
+  document.addEventListener('submit', async (e) => {
+    if (e.target.id !== 'fLogin') return;
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    const { data, error } = await supa.auth.signInWithPassword({ email: $('#loginEmail').value.trim(), password: $('#loginSenha').value });
+    btn.disabled = false;
+    if (error) { $('#loginErro').textContent = /invalid/i.test(error.message) ? 'E-mail ou senha incorretos.' : 'Não foi possível entrar: ' + error.message; return; }
+    sessao = data.session; $('#statusNuvem').textContent = 'nuvem conectada'; renderArquivo(); toast('Conectada');
+  });
 
-  $('#selDiagnostico').addEventListener('change', (e) => { const d = S.listarLocais().find((x) => x.id === e.target.value); if (d) abrir(d); });
 }
 
 function onEdicao(e) {
   const el = e.target;
   // Ficha
-  if (el.dataset.ficha) { diag.ficha[el.dataset.ficha] = el.value; if (el.dataset.ficha === 'nome') atualizarSeletorDebounce(); return agendarSalvar(); }
+  if (el.dataset.ficha) { diag.ficha[el.dataset.ficha] = el.value; if (el.dataset.ficha === 'nome') atualizarSeletorDebounce(); if (el.dataset.ficha === 'nome' || el.dataset.ficha === 'regiao') atualizarQRDebounce(); return agendarSalvar(); }
   if (el.dataset.fichaLista) { diag.ficha[el.dataset.fichaLista] = $$(`[data-ficha-lista="${el.dataset.fichaLista}"]:checked`).map((x) => x.value); return agendarSalvar(); }
   if (el.dataset.fichaBool) { diag.ficha[el.dataset.fichaBool] = el.checked; return agendarSalvar(); }
   // Coleta
@@ -692,8 +757,10 @@ let _tSel; function atualizarSeletorDebounce() { clearTimeout(_tSel); _tSel = se
 // ---------------- Início ----------------
 function iniciar() {
   supa = S.criarClienteSupabase();
-  const badge = $('#badgeStatus');
-  if (supa) { badge.textContent = '● Nuvem configurada'; badge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700'; }
+  if (supa) {
+    $('#statusNuvem').textContent = 'nuvem configurada (entre em “Trocar restaurante” para conectar)';
+    supa.auth.getSession().then(({ data }) => { sessao = data?.session || null; if (sessao) $('#statusNuvem').textContent = 'nuvem conectada'; if (abaAtual === 'arquivo') renderArquivo(); });
+  }
   // Migra coleta antiga do formulário público, se houver
   const locais = S.listarLocais();
   const ativo = locais.find((d) => d.id === S.idAtivo()) || locais[0];

@@ -137,6 +137,13 @@ export async function listarRemotos(cliente, limite = 100) {
   return data || [];
 }
 
+/** Identificador do diagnóstico que gerou o link da autoavaliação (campo `_ref`). */
+export function refDaLinha(linha) {
+  let resp = linha.respostas;
+  if (typeof resp === 'string') { try { resp = JSON.parse(resp); } catch { return null; } }
+  return resp?._ref?.texto || null;
+}
+
 /** Converte uma linha do Supabase (versão nova ou antiga/autoavaliação) num diagnóstico editável. */
 export function deLinhaRemota(linha) {
   if (linha.dados && linha.dados.respostas) {

@@ -13,7 +13,9 @@ alter table public.diagnosticos add column if not exists origem text default 'vi
 alter table public.diagnosticos add column if not exists dados jsonb;                        -- diagnóstico completo (ficha, evidências, síntese)
 alter table public.diagnosticos add column if not exists atualizado_em timestamptz default now();
 
-update public.diagnosticos set origem = 'autoavaliacao' where dados is null and origem is null;
+-- Registros sem `dados` vieram do formulário público: marca como autoavaliação
+-- (o default acima preenche os antigos com 'visita', por isso não basta testar origem is null).
+update public.diagnosticos set origem = 'autoavaliacao' where dados is null;
 
 -- ATENÇÃO (LGPD): com a chave anon, qualquer pessoa com o link do painel pode ler/alterar a tabela
 -- se as políticas abaixo estiverem abertas. Para o piloto, o mínimo recomendado é:

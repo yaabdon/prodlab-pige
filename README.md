@@ -74,3 +74,28 @@ Os dados ficam salvos **no navegador** (vários restaurantes). Exporte o JSON de
 ## ⚠️ Limites
 
 Instrumento acadêmico e gerencial — não substitui auditoria sanitária ou fiscalização. N/A é melhor que inventar uma nota. Recomenda-se cobertura ≥80% (20 de 24 práticas) para conclusões gerais.
+
+
+## Colocar no ar (GitHub Pages)
+
+1. **Supabase → SQL Editor**: troque o e-mail em `supabase/seguranca_v2.sql` pelo seu e rode o arquivo.
+   O formulário público passa a só *enviar*; ler e editar exige login de alguém da tabela `equipe`.
+2. **Supabase → Authentication → Users → Add user**: crie seu usuário (e-mail + senha, marque *Auto Confirm*).
+   Em *Authentication → Sign In / Providers*, desligue *Allow new users to sign up*.
+3. **GitHub → Settings → Secrets and variables → Actions → New repository secret**: crie
+   `SUPABASE_URL` e `SUPABASE_ANON_KEY` (os mesmos valores do seu `config.js`).
+4. **GitHub → Settings → Pages → Source: GitHub Actions**.
+5. Envie para a `main`. O site sai em `https://<usuario>.github.io/prodlab-pige/`:
+   - painel: `.../intern/painel.html`
+   - formulário: `.../responder/` (o link com QR de cada restaurante fica no painel, Passo 1)
+
+A chave do Gemini nunca é publicada: a IA só funciona rodando o painel no seu computador.
+
+## Melhorias futuras (anotadas em dezembro/2026)
+
+- Painel com novo visual: barra lateral com foto do restaurante, header de navegação, coleta uma prática por vez (rascunho aprovado em partes).
+- Ficha enxuta: só nome, data da visita, quem visitou e autorização obrigatórios; endereço com mapa e foto opcionais.
+- Salvamento automático na nuvem (sem botão) e "quem visitou" preenchido pelo login.
+- Perfis: estudante e coordenador (coluna `papel` já existe na tabela `equipe`), página de perfil de cada estudante.
+- Recuperação de senha na tela de login ("Esqueci minha senha").
+- Site do laboratório: página inicial com a animação, página do projeto, área do cliente com o relatório online.
