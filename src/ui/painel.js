@@ -1,771 +1,975 @@
 /**
- * Painel do avaliador (visita técnica) — ProdLab/UnB
- * Fluxo: Ficha → Coleta (24 práticas + evidências) → Resultados → Relatório (síntese + PDF)
+ * Painel da equipe PRODLab — diagnóstico de restaurantes (MM-Rest / ROAD-Rest V1.0).
+ *
+ * Telas: Restaurantes · Autoavaliações · Exportar dados · e, dentro de cada restaurante,
+ * Ficha → Visita → Resultados → Relatório (plano, recado, revisar e baixar o PDF).
+ *
+ * Os cálculos são todos do motor (src/services/roadRestEngine.js); esta tela só mostra.
+ * Salvamento: cópia local imediata (funciona sem internet) + envio automático ao Supabase.
  */
 import CFG from '../config/mmiRestData.js';
-import { avaliarRestaurante, normalizarNota } from '../services/roadRestEngine.js';
+import { autoavaliacaoSimples as SIMPLES } from '../config/autoavaliacaoSimples.js';
+import { avaliarRestaurante } from '../services/roadRestEngine.js';
 import * as S from '../services/storage.js';
 
+// ---------------- Constantes ----------------
+const ORIENTADOR = 'Prof. Mario de Oliveira Andrade';
+const DIM = {
+  A1: { curto: 'Direção', simples: 'Direção e planejamento' },
+  A2: { curto: 'Cardápio', simples: 'Cardápio e custos' },
+  A3: { curto: 'Estoque', simples: 'Compras e estoque' },
+  A4: { curto: 'Produção', simples: 'Produção e higiene' },
+  A5: { curto: 'Vendas', simples: 'Vendas e pedidos' },
+  A6: { curto: 'Atendimento', simples: 'Atendimento ao cliente' },
+  A7: { curto: 'Recursos', simples: 'Pessoas e estrutura' },
+  A8: { curto: 'Indicadores', simples: 'Números e melhorias' }
+};
+const VERM = '#B4443E', LAR = '#D9893B', AM = '#E8C46A', VERDE = '#5BA89A', NEUTRO = '#B9CCE8';
+const FAIXAS = [
+  { de: 0, ate: 0.75, rot: 'Muito incipiente', cor: VERM },
+  { de: 0.75, ate: 1.5, rot: 'Predominantemente informal', cor: LAR },
+  { de: 1.5, ate: 2.25, rot: 'Em estruturação', cor: AM },
+  { de: 2.25, ate: 3, rot: 'Gerenciada', cor: VERDE }
+];
+const CLASSES = [
+  { rot: 'Muito alta', cor: VERM, dot: 'd-verm' },
+  { rot: 'Alta', cor: LAR, dot: 'd-lar' },
+  { rot: 'Média', cor: AM, dot: 'd-am' },
+  { rot: 'Baixa', cor: VERDE, dot: 'd-verde' }
+];
+const DOT_CLASSE = Object.fromEntries(CLASSES.map((c) => [c.rot, c.dot]));
+const EVID = [['OBS', 'Vi com meus olhos'], ['ENT', 'O entrevistado contou'], ['DOC', 'Vi um documento ou registro'], ['SIS', 'Vi no sistema ou no computador']];
+const IMPACTO = [[1, 'Baixo'], [2, 'Médio'], [3, 'Alto']];
+const PRAZOS = CFG.horizontes.map((h) => h.id);
+const PRAT = Object.fromEntries(CFG.praticas.map((p) => [p.id, p]));
+const PROJ = Object.fromEntries(CFG.projetos.map((p) => [p.id, p]));
+const CHAVE_RECOLHIDO = 'prodlab_lado_recolhido';
+
 // ---------------- Estado ----------------
+const st = { supa: null, sessao: null, nome: '', autos: [], filtro: 'todos', busca: '', erroSync: false, ultimaSync: 0, rotaAnterior: '' };
 let diag = null;
-let resultado = null;
-let radar = null;
-let supa = null;
-let sessao = null;
-let abaAtual = 'ficha';
-let timerSalvar = null;
+let R = null;
+let tSync = null;
 
-const $ = (sel, el = document) => el.querySelector(sel);
-const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+// ---------------- Utilidades ----------------
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (n, casas = 2) => (n === null || n === undefined ? '—' : Number(n).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }));
-const praticaPorId = Object.fromEntries(CFG.praticas.map((p) => [p.id, p]));
-const dimPorId = Object.fromEntries(CFG.dimensoes.map((d) => [d.id, d]));
+const fmt = (n, c = 2) => (n === null || n === undefined || Number.isNaN(n) ? '—' : Number(n).toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c }));
+const dataCurta = (iso) => (iso ? iso.slice(0, 10).split('-').reverse().slice(0, 2).join('/') : '');
+const dataLonga = (iso) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '');
+const primeiro = (nome) => String(nome || '').trim().split(/\s+/)[0] || '';
+const faixaDe = (m) => FAIXAS.find((f) => m < f.ate) || FAIXAS[3];
+const temNota = (r) => r && r.nota !== undefined && r.nota !== null && r.nota !== '';
+const contaVisita = (d) => CFG.praticas.filter((p) => temNota(d.respostas?.[p.id])).length;
 
-const TIPOS = ['Restaurante tradicional', 'À la carte', 'Buffet/self-service', 'Fast-food', 'Cafeteria', 'Bar/restaurante', 'Delivery predominante'];
-const CANAIS = ['Presencial', 'Telefone/WhatsApp', 'Site próprio', 'Aplicativo próprio', 'Marketplace/delivery'];
-const COR_CLASSE = { 'Muito alta': 'bg-rose-600 text-white', Alta: 'bg-rose-100 text-rose-700', 'Média': 'bg-amber-100 text-amber-800', Baixa: 'bg-gray-100 text-gray-600' };
-const COR_SITUACAO = { 'Prioritário': 'bg-rose-100 text-rose-700', Relevante: 'bg-amber-100 text-amber-800', 'Aperfeiçoamento': 'bg-emerald-100 text-emerald-700', 'Não avaliado': 'bg-gray-100 text-gray-500' };
-
-function toast(msg, ms = 2500) {
-  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
+function toast(msg, ms = 2600) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
 
-function resp(id) {
-  if (!diag.respostas[id]) diag.respostas[id] = { nota: null, evidencias: [], observacao: '', impacto: null, acao: '', horizonte: '', status: 'Não iniciada' };
-  return diag.respostas[id];
+function marca(cor = '#081326', alt = 30) {
+  return `<svg viewBox="-12 4 364 104" style="height:${alt}px" role="img" aria-label="PRODLab"><defs><linearGradient id="mE" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7DB0F5"/><stop offset="1" stop-color="#2B57A0"/></linearGradient><linearGradient id="mD" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7FEADF"/><stop offset="1" stop-color="#14928A"/></linearGradient></defs><g fill="none" stroke="${cor}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-16 0)"><path d="M14 98V44"/><circle cx="34" cy="64" r="20"/><path d="M68 84V62a20 20 0 0 1 20-20"/></g><g transform="translate(16 0)"><circle cx="164" cy="64" r="20"/><path d="M184 84V24a10 10 0 0 1 20 0v60"/><circle cx="242" cy="64" r="20"/><path d="M262 44v40"/><path d="M284 14v70"/><circle cx="304" cy="64" r="20"/></g></g><g transform="translate(116 65) scale(.95)"><path d="M-2.5 -3 C-11 -26 -33 -30 -34 -16 C-35 -4 -18 0 -2.5 -0.5Z" fill="url(#mE)"/><path d="M-2.5 1 C-15 2 -27 11 -22 20 C-17 27 -6 18 -2.5 5Z" fill="url(#mE)"/><path d="M2.5 -3 C11 -26 33 -30 34 -16 C35 -4 18 0 2.5 -0.5Z" fill="url(#mD)"/><path d="M2.5 1 C15 2 27 11 22 20 C17 27 6 18 2.5 5Z" fill="url(#mD)"/><rect x="-3.2" y="-13" width="6.4" height="27" rx="3.2" fill="#2B4E8C"/></g></svg>`;
 }
 
-function recalcular() { resultado = avaliarRestaurante(CFG, diag.respostas); }
+const info = (txt) => `<button type="button" class="i" data-tip="${esc(txt)}" aria-label="O que é isto? ${esc(txt)}">i</button>`;
 
-function agendarSalvar() {
-  clearTimeout(timerSalvar);
-  timerSalvar = setTimeout(() => { S.salvarLocal(diag); atualizarSalvoEm(); atualizarSeletor(); }, 400);
-}
+// ---------------- Dados e salvamento ----------------
+function locais() { return S.listarLocais(); }
+function recalcular() { R = avaliarRestaurante(CFG, diag.respostas); }
+function resp(id) { if (!diag.respostas[id]) diag.respostas[id] = {}; return diag.respostas[id]; }
 
-function atualizarSalvoEm() {
-  const d = new Date(diag.atualizadoEm);
-  $('#salvoEm').textContent = `✓ Salvo automaticamente às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` + (diag.remoteId ? ' (e na nuvem)' : '');
-}
-
-// ---------------- Seletor de restaurantes ----------------
-function atualizarSeletor() {
-  $('#tituloRestaurante').textContent = diag.ficha.nome?.trim() || 'Novo restaurante (sem nome)';
-  document.title = `${diag.ficha.nome?.trim() || 'Diagnóstico'} • ProdLab UnB`;
+function alterado(d = diag) {
+  d.pendente = true;
+  S.salvarLocal(d);
+  clearTimeout(tSync);
+  tSync = setTimeout(enviarPendentes, 1500);
 }
 
-function abrir(d) {
-  diag = d;
-  S.salvarLocal(diag);
-  recalcular();
-  atualizarSeletor();
-  atualizarSalvoEm();
-  renderTudo();
-}
-
-// ---------------- Abas ----------------
-function mostrarAba(nome) {
-  abaAtual = nome;
-  $$('.aba').forEach((b) => b.setAttribute('aria-selected', b.dataset.aba === nome ? 'true' : 'false'));
-  $$('.painel-aba').forEach((s) => s.classList.toggle('hidden', s.id !== `aba-${nome}`));
-  if (nome === 'resultados') renderResultados();
-  if (nome === 'relatorio') renderRelatorio();
-  if (nome === 'arquivo') renderArquivo();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-function renderTudo() {
-  renderFicha();
-  renderColeta();
-  atualizarProgresso();
-  mostrarAba(abaAtual);
-}
-
-// ---------------- 1. Ficha ----------------
-function campo(label, chave, tipo = 'text', extra = '') {
-  return `<label class="block"><span class="text-xs font-semibold text-gray-500">${label}</span>
-    <input data-ficha="${chave}" type="${tipo}" value="${esc(diag.ficha[chave])}" ${extra} class="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"></label>`;
-}
-function checks(chave, opcoes) {
-  const marcados = diag.ficha[chave] || [];
-  return opcoes.map((o) => `<label class="chip"><input type="checkbox" class="sr-only" data-ficha-lista="${chave}" value="${esc(o)}" ${marcados.includes(o) ? 'checked' : ''}><span class="inline-block px-3 py-1.5 rounded-full border border-gray-300 text-xs font-semibold cursor-pointer select-none">${esc(o)}</span></label>`).join('');
-}
-
-function renderFicha() {
-  const f = diag.ficha;
-  $('#aba-ficha').innerHTML = `
-  <div class="bg-white p-5 md:p-7 rounded-2xl shadow-sm border border-gray-100 space-y-6">
-    <div>
-      <h2 class="text-lg font-bold text-gray-900">Ficha de identificação do estabelecimento</h2>
-      <p class="text-sm text-gray-500">Preencha antes ou no início da visita. Tudo é salvo automaticamente neste navegador.</p>
-    </div>
-    ${diag.autoavaliacao ? `<div class="p-3 rounded-xl bg-blue-50 border border-blue-100 text-sm text-blue-900">Este diagnóstico foi aberto a partir de uma <strong>autoavaliação</strong> enviada pelo restaurante. As respostas do dono aparecem como referência em cada prática, mas a nota é sua e deve ser sustentada por evidências.</div>` : ''}
-    <div class="grid md:grid-cols-2 gap-4">
-      ${campo('Nome do estabelecimento *', 'nome', 'text', 'placeholder="Ex.: Restaurante Sabor do Cerrado"')}
-      ${campo('Região administrativa', 'regiao', 'text', 'placeholder="Ex.: Gama"')}
-      ${campo('Endereço (opcional)', 'endereco')}
-      ${campo('Data da visita', 'dataVisita', 'date')}
-      ${campo('Equipe de estudantes', 'equipe', 'text', 'placeholder="Nomes separados por vírgula"')}
-      ${campo('Nome de quem foi entrevistado', 'entrevistados', 'text', 'placeholder="Ex.: Ana, João"')}
-      ${campo('Cargo de quem foi entrevistado', 'funcao', 'text', 'placeholder="Proprietário, gerente, cozinheiro..."')}
-      <div class="grid grid-cols-2 gap-4">
-        ${campo('Nº aprox. de funcionários', 'funcionarios', 'number', 'min="0"')}
-        ${campo('Nº aprox. de lugares', 'lugares', 'number', 'min="0"')}
-      </div>
-    </div>
-    <div class="space-y-2"><span class="text-xs font-semibold text-gray-500">Tipo de estabelecimento</span>
-      <div class="flex flex-wrap gap-2">${checks('tipo', TIPOS)}</div>
-      ${campo('Outro tipo', 'tipoOutro')}
-    </div>
-    <div class="space-y-2"><span class="text-xs font-semibold text-gray-500">Principais canais de venda</span>
-      <div class="flex flex-wrap gap-2">${checks('canais', CANAIS)}</div>
-      ${campo('Outro canal', 'canalOutro')}
-    </div>
-    <label class="block"><span class="text-xs font-semibold text-gray-500">Breve descrição do negócio</span>
-      <textarea data-ficha="descricao" rows="3" class="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">${esc(f.descricao)}</textarea></label>
-    <div class="space-y-2 p-4 rounded-xl bg-gray-50 border border-gray-100">
-      <label class="flex items-start gap-2 text-sm"><input type="checkbox" data-ficha-bool="consentimento" ${f.consentimento ? 'checked' : ''} class="mt-1">
-        <span>O responsável pelo estabelecimento <strong>autorizou</strong> a realização do diagnóstico e o uso dos dados para fins acadêmicos e de extensão.</span></label>
-      <label class="flex items-start gap-2 text-sm"><input type="checkbox" data-ficha-bool="anonimizar" ${f.anonimizar ? 'checked' : ''} class="mt-1">
-        <span>Em apresentações e relatórios agregados, <strong>não identificar</strong> o estabelecimento pelo nome.</span></label>
-    </div>
-    ${blocoLinkAutoavaliacao()}
-    <div class="flex justify-end"><button data-ir="coleta" class="px-5 py-2.5 bg-blue-700 text-white font-semibold rounded-xl hover:bg-blue-800">Começar a coleta →</button></div>
-  </div>`;
-  desenharQR();
-}
-
-// ---------------- Link da autoavaliação (QR + WhatsApp) ----------------
-function linkAutoavaliacao() {
-  const u = new URL('../responder/', location.href);
-  if (diag.ficha.nome) u.searchParams.set('r', diag.ficha.nome);
-  if (diag.ficha.regiao) u.searchParams.set('regiao', diag.ficha.regiao);
-  u.searchParams.set('ref', diag.id);
-  return u.toString();
-}
-function blocoLinkAutoavaliacao() {
-  const url = linkAutoavaliacao();
-  const msg = `Olá! Aqui é a equipe do ProdLab/UnB. Obrigada pela visita! Este é o questionário de autoavaliação do ${diag.ficha.nome || 'restaurante'} (cerca de 15 minutos, pode parar e continuar depois): ${url}`;
-  return `<div class="p-4 rounded-xl bg-blue-50 border border-blue-100 flex flex-col sm:flex-row gap-4 items-start">
-      <div id="qrAuto" class="bg-white p-2 rounded-lg shrink-0" aria-label="QR code da autoavaliação" role="img"></div>
-      <div class="space-y-2 min-w-0">
-        <h3 class="font-bold text-blue-900">Autoavaliação para o dono preencher</h3>
-        <p class="text-sm text-blue-900">Mostre o QR code ou mande o link no WhatsApp no fim da visita. A resposta chega já ligada a este restaurante.</p>
-        <p class="text-xs text-gray-600 break-all" id="linkAutoTxt">${esc(url)}</p>
-        <div class="flex flex-wrap gap-2">
-          <button id="btnCopiarLink" class="px-3 py-2 text-sm font-semibold rounded-xl bg-white border border-blue-200 hover:bg-blue-100">Copiar link</button>
-          <a class="px-3 py-2 text-sm font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Enviar no WhatsApp</a>
-        </div>
-      </div>
-    </div>`;
-}
-function desenharQR() {
-  const el = $('#qrAuto'); if (!el) return;
-  if (!window.qrcode) { el.innerHTML = '<span class="text-xs text-gray-500 p-2 block w-32">QR indisponível sem internet. Use o link.</span>'; return; }
-  const qr = window.qrcode(0, 'M'); qr.addData(linkAutoavaliacao()); qr.make();
-  el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
-  const svg = el.querySelector('svg'); if (svg) { svg.setAttribute('width', '140'); svg.setAttribute('height', '140'); }
-}
-let _tQR; function atualizarQRDebounce() { clearTimeout(_tQR); _tQR = setTimeout(() => { const t = $('#linkAutoTxt'); if (t) t.textContent = linkAutoavaliacao(); desenharQR(); }, 500); }
-
-// ---------------- 2. Coleta ----------------
-function cartaoPratica(p) {
-  const r = resp(p.id);
-  const notaAtual = r.nota === null || r.nota === undefined ? '' : String(r.nota);
-  const auto = diag.autoavaliacao?.notas?.[p.id];
-  const opcoes = ['0', '1', '2', '3', 'N/A'].map((n) => `
-    <label class="opcao-nota block cursor-pointer">
-      <input type="radio" class="sr-only" name="nota-${p.id}" data-id="${p.id}" data-campo="nota" value="${n}" ${notaAtual === n ? 'checked' : ''}>
-      <div class="flex gap-3 items-start p-2.5 rounded-xl border border-gray-200 hover:border-blue-300">
-        <span class="shrink-0 w-9 h-7 rounded-lg ${n === 'N/A' ? 'bg-gray-200 text-gray-700' : 'bg-blue-100 text-blue-800'} font-black text-sm flex items-center justify-center">${n}</span>
-        <span class="text-sm text-gray-700 leading-snug">${esc(p.rubricas[n] || CFG.escala[n])}</span>
-      </div>
-    </label>`).join('');
-  const evid = CFG.tiposEvidencia.map((e) => `<label class="chip"><input type="checkbox" class="sr-only" data-id="${p.id}" data-campo="evidencias" value="${e}" ${(r.evidencias || []).includes(e) ? 'checked' : ''}><span class="inline-block px-3 py-1.5 rounded-full border border-gray-300 text-xs font-bold cursor-pointer select-none">${e}</span></label>`).join('');
-  const preenchida = notaAtual !== '';
-  return `
-  <details class="bg-white rounded-2xl border ${preenchida ? 'border-emerald-200' : 'border-gray-200'} shadow-sm" id="card-${p.id}" data-card="${p.id}">
-    <summary class="p-4 flex items-center gap-3">
-      <span class="seta text-gray-400 transition-transform">▶</span>
-      <span class="font-mono text-xs font-bold text-blue-700">${p.id}</span>
-      <span class="font-semibold text-gray-900 flex-1">${esc(p.nome)}</span>
-      ${p.critica ? '<span class="text-[10px] uppercase font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded">Crítica</span>' : ''}
-      <span data-resumo="${p.id}" class="text-xs font-bold px-2 py-0.5 rounded ${preenchida ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-500'}">${preenchida ? 'Nota ' + esc(notaAtual) : 'pendente'}</span>
-    </summary>
-    <div class="px-4 pb-5 space-y-4 border-t border-gray-100 pt-4">
-      <div>
-        <p class="font-semibold text-gray-900">${esc(p.pergunta)}</p>
-        <p class="text-xs text-gray-500 mt-1"><strong>O que procurar:</strong> ${esc(p.oQueProcurar)}</p>
-        ${auto !== undefined ? `<p class="text-xs mt-2 inline-block px-2 py-1 rounded bg-blue-50 text-blue-800">Autoavaliação do restaurante: <strong>${esc(auto)}</strong> — confirme com evidências.</p>` : ''}
-      </div>
-      <div class="space-y-1.5">${opcoes}</div>
-      <div class="space-y-1"><span class="text-xs font-semibold text-gray-500">Evidência(s) — duas fontes são melhores que uma</span>
-        <div class="flex flex-wrap gap-2">${evid}</div>
-        <p class="text-[11px] text-gray-400">OBS observação • ENT entrevista • DOC documento/registro • SIS sistema digital</p>
-      </div>
-      <label class="block"><span class="text-xs font-semibold text-gray-500">O que foi encontrado?</span>
-        <textarea data-id="${p.id}" data-campo="observacao" rows="2" placeholder="Ex.: gerente afirma controlar validade; observamos etiquetas com datas na câmara fria." class="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none">${esc(r.observacao)}</textarea></label>
-      <details class="rounded-xl bg-gray-50 border border-gray-100" ${r.impacto ? 'open' : ''}>
-        <summary class="px-3 py-2 text-xs font-semibold text-gray-600">Depois da visita: impacto e ação ▾</summary>
-        <div class="p-3 grid md:grid-cols-3 gap-3 text-sm">
-          <label class="block"><span class="text-xs font-semibold text-gray-500">Impacto (1–3)</span>
-            <select data-id="${p.id}" data-campo="impacto" class="mt-1 w-full px-2 py-2 border border-gray-200 rounded-lg bg-white">
-              <option value="">—</option>${[1, 2, 3].map((i) => `<option value="${i}" ${Number(r.impacto) === i ? 'selected' : ''}>${i} — ${['Baixo', 'Médio', 'Alto'][i - 1]}</option>`).join('')}
-            </select></label>
-          <label class="block"><span class="text-xs font-semibold text-gray-500">Horizonte</span>
-            <select data-id="${p.id}" data-campo="horizonte" class="mt-1 w-full px-2 py-2 border border-gray-200 rounded-lg bg-white">
-              <option value="">—</option>${CFG.horizontes.map((h) => `<option ${r.horizonte === h.id ? 'selected' : ''}>${h.id}</option>`).join('')}
-            </select></label>
-          <div class="block"><span class="text-xs font-semibold text-gray-500">Prioridade calculada</span>
-            <div data-prio="${p.id}" class="mt-1 px-2 py-2 rounded-lg bg-white border border-gray-200 font-bold"></div></div>
-          <label class="block md:col-span-3"><span class="text-xs font-semibold text-gray-500">Ação sugerida (${p.projeto})</span>
-            <input data-id="${p.id}" data-campo="acao" value="${esc(r.acao || p.acaoSugerida)}" class="mt-1 w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"></label>
-        </div>
-      </details>
-    </div>
-  </details>`;
-}
-
-function renderColeta() {
-  const blocos = CFG.dimensoes.map((d) => `
-    <div class="space-y-2" id="dim-${d.id}">
-      <div class="flex items-baseline justify-between px-1 pt-3">
-        <h3 class="font-black text-gray-900">${d.id} — ${esc(d.nome)}</h3>
-        <span data-dimprog="${d.id}" class="text-xs font-semibold text-gray-500"></span>
-      </div>
-      ${CFG.praticas.filter((p) => p.dimensao === d.id).map(cartaoPratica).join('')}
-    </div>`).join('');
-  $('#aba-coleta').innerHTML = `
-    <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 md:sticky md:top-2 z-10 space-y-2">
-      <div class="flex items-center justify-between text-sm"><span class="font-semibold">Progresso da coleta</span><span id="progressoTexto" class="font-bold text-blue-700"></span></div>
-      <div class="h-2 bg-gray-100 rounded-full overflow-hidden"><div id="progressoBarra" class="h-full bg-blue-600 transition-all" style="width:0%"></div></div>
-      <div class="flex flex-wrap gap-1.5 text-[11px]">${CFG.dimensoes.map((d) => `<a href="#dim-${d.id}" class="px-2 py-0.5 rounded bg-gray-100 hover:bg-blue-100 font-semibold">${d.id}</a>`).join('')}
-        <button id="btnAbrirTodas" class="ml-auto px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 font-semibold">abrir/fechar todas</button></div>
-      <p class="text-[11px] text-gray-500">Regra: a nota é o <strong>maior nível sustentado pelas evidências</strong>, não pela afirmação do entrevistado.</p>
-    </div>
-    <div class="space-y-2 mt-3">${blocos}</div>
-    <div class="flex justify-end mt-5"><button data-ir="resultados" class="px-5 py-2.5 bg-blue-700 text-white font-semibold rounded-xl hover:bg-blue-800">Ver resultados →</button></div>`;
-  CFG.praticas.forEach((p) => atualizarPrioridadeCard(p.id));
-}
-
-function atualizarPrioridadeCard(id) {
-  const el = document.querySelector(`[data-prio="${id}"]`);
-  if (!el || !resultado) return;
-  const p = resultado.praticas.find((x) => x.id === id);
-  el.innerHTML = p.prioridade === null ? '<span class="text-gray-400 font-normal text-xs">preencha nota e impacto</span>'
-    : `${fmt(p.prioridade)} <span class="text-[10px] px-1.5 py-0.5 rounded ${COR_CLASSE[p.classificacao]}">${p.classificacao}</span>`;
-  const resumo = document.querySelector(`[data-resumo="${id}"]`);
-  const card = document.querySelector(`[data-card="${id}"]`);
-  const ok = p.nota !== null;
-  if (resumo) {
-    resumo.textContent = ok ? `Nota ${p.nota}` + (p.semEvidencia ? ' • sem evidência' : '') : 'pendente';
-    resumo.className = `text-xs font-bold px-2 py-0.5 rounded ${!ok ? 'bg-gray-100 text-gray-500' : p.semEvidencia ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`;
+async function enviarPendentes() {
+  if (!st.supa || !st.sessao) return;
+  const pend = locais().filter((d) => d.pendente && String(d.ficha?.nome || '').trim());
+  let falhou = false; let semRede = false;
+  for (const d of pend) {
+    try {
+      const copia = JSON.parse(JSON.stringify(d)); copia.pendente = false;
+      await S.salvarRemoto(st.supa, copia);
+      const atual = locais().find((x) => x.id === d.id) || d;
+      atual.remoteId = copia.remoteId;
+      if (atual.atualizadoEm === d.atualizadoEm) atual.pendente = false;
+      S.gravarLocalBruto(atual);
+      if (diag && diag.id === atual.id) { diag.remoteId = atual.remoteId; if (diag.atualizadoEm === d.atualizadoEm) diag.pendente = false; }
+    } catch (e) { falhou = true; semRede = semRede || navigator.onLine === false || /fetch|network|internet/i.test(String(e?.message || e)); console.warn('Falha ao enviar ao banco', e); }
   }
-  if (card) card.classList.toggle('border-emerald-200', ok), card.classList.toggle('border-gray-200', !ok);
+  st.erroSync = falhou; st.semRede = semRede;
+  atualizarBanner();
+  if (falhou) { clearTimeout(tSync); tSync = setTimeout(enviarPendentes, 20000); }
 }
 
-function atualizarProgresso() {
-  const respondidas = CFG.praticas.filter((p) => { const n = normalizarNota(diag.respostas[p.id]?.nota); return n !== null; }).length;
-  const pct = Math.round((respondidas / CFG.praticas.length) * 100);
-  const t = $('#progressoTexto'); if (t) t.textContent = `${respondidas}/24 (${pct}%)`;
-  const b = $('#progressoBarra'); if (b) b.style.width = pct + '%';
-  $('#progressoAba').textContent = `${respondidas} de 24`;
-  CFG.dimensoes.forEach((d) => {
-    const el = document.querySelector(`[data-dimprog="${d.id}"]`);
-    if (!el) return;
-    const ps = CFG.praticas.filter((p) => p.dimensao === d.id);
-    el.textContent = `${ps.filter((p) => normalizarNota(diag.respostas[p.id]?.nota) !== null).length}/${ps.length}`;
+function atualizarBanner() {
+  const el = $('#slotOffline'); if (!el) return;
+  if (!st.erroSync) { el.innerHTML = ''; return; }
+  el.innerHTML = navigator.onLine === false || st.semRede
+    ? '<div class="offline" role="status">Sem internet. O que você preencher fica guardado neste computador e vai pro banco quando a conexão voltar.</div>'
+    : '<div class="offline" role="status">Não deu para salvar no banco agora. O que você preencher fica guardado neste computador e o envio é tentado de novo sozinho.</div>';
+}
+
+/** Traz as visitas da equipe e as autoavaliações do banco; liga cada autoavaliação ao seu restaurante. */
+async function sincronizar(forcar = false) {
+  if (!st.supa || !st.sessao) return;
+  if (!forcar && Date.now() - st.ultimaSync < 10000) return;
+  st.ultimaSync = Date.now();
+  let linhas;
+  try { linhas = await S.listarRemotos(st.supa, 1000); } catch (e) { st.erroSync = true; atualizarBanner(); return; }
+  const lista = locais();
+  for (const l of linhas.filter((x) => x.dados && x.dados.respostas)) {
+    const rd = S.deLinhaRemota(l); rd.pendente = false;
+    const loc = lista.find((x) => x.id === rd.id || x.remoteId === l.id);
+    if (!loc) S.gravarLocalBruto(rd);
+    else if (!loc.pendente && !(diag && diag.id === loc.id) && (rd.atualizadoEm || '') > (loc.atualizadoEm || '')) S.gravarLocalBruto({ ...rd, id: loc.id });
+  }
+  st.autos = linhas.filter((x) => !x.dados);
+  for (const l of st.autos) {
+    const ref = S.refDaLinha(l);
+    const d = ref && (diag && diag.id === ref ? diag : locais().find((x) => x.id === ref));
+    if (d && !d.autoavaliacao) { d.autoavaliacao = S.deLinhaRemota(l).autoavaliacao; alterado(d); }
+  }
+  enviarPendentes();
+  const r = lerRota();
+  if (r.tela === 'restaurantes' || r.tela === 'autoavaliacoes') render();
+}
+
+// ---------------- Rotas ----------------
+function lerRota() {
+  const [a, b, c, d] = location.hash.replace(/^#\/?/, '').split('/');
+  if (a === 'r' && b) return { tela: 'rest', id: decodeURIComponent(b), etapa: c || 'ficha', sub: d };
+  if (a === 'autoavaliacoes' || a === 'exportar') return { tela: a };
+  return { tela: 'restaurantes' };
+}
+function ir(h) { if (location.hash === '#/' + h) render(); else location.hash = '#/' + h; }
+
+function render() {
+  esconderTip();
+  const app = $('#app');
+  if (st.supa && !st.sessao) { app.innerHTML = telaLogin(); return; }
+  const r = lerRota();
+  const chave = location.hash;
+  let corpo;
+  if (r.tela === 'rest') corpo = telaRest(r);
+  else if (r.tela === 'autoavaliacoes') corpo = telaAutos();
+  else if (r.tela === 'exportar') corpo = telaExportar();
+  else corpo = telaLista();
+  const aba = r.tela === 'rest' ? 'restaurantes' : r.tela;
+  if (r.tela !== 'rest') sincronizar();
+  app.innerHTML = topo(aba) + '<div id="slotOffline"></div>' + corpo;
+  atualizarBanner();
+  if (r.tela === 'rest' && diag) depoisDeRenderRest(r);
+  // Em troca de tela, leva o foco ao título (leitores de tela) e volta ao topo
+  const base = chave.split('/').slice(0, 4).join('/');
+  if (base !== st.rotaAnterior) { window.scrollTo(0, 0); $('main h1')?.setAttribute('tabindex', '-1'); if (st.rotaAnterior) $('main h1')?.focus({ preventScroll: true }); }
+  st.rotaAnterior = base;
+  document.title = (r.tela === 'rest' && diag ? (diag.ficha.nome || 'Restaurante') : { restaurantes: 'Restaurantes', autoavaliacoes: 'Autoavaliações', exportar: 'Exportar dados' }[r.tela]) + ' • Painel PRODLab';
+}
+
+// ---------------- Login ----------------
+function telaLogin() {
+  return `<main class="login"><form class="card" id="fLogin" style="text-align:center" novalidate>
+    ${marca('#081326', 44)}
+    <h1 style="margin:1.2rem 0 1.2rem;font-size:1.3rem">Painel da equipe</h1>
+    <div style="text-align:left">
+      <label class="campo"><span>E-mail</span><input class="inp" id="loginEmail" type="email" autocomplete="username" required></label>
+      <label class="campo"><span>Senha</span><input class="inp" id="loginSenha" type="password" autocomplete="current-password" required></label>
+    </div>
+    <p class="erro" id="loginErro" role="alert"></p>
+    <button class="btn" style="width:100%">Entrar</button>
+  </form></main>`;
+}
+
+// ---------------- Topo ----------------
+function topo(aba) {
+  const abas = [['restaurantes', 'Restaurantes'], ['autoavaliacoes', 'Autoavaliações'], ['exportar', 'Exportar dados']];
+  const email = st.sessao?.user?.email || '';
+  const links = abas.map(([k, t]) => `<a href="#/${k}" class="${k === aba ? 'on' : ''}" ${k === aba ? 'aria-current="page"' : ''}>${t}</a>`).join('');
+  return `<header class="topo">
+    <button class="logo" data-ir="restaurantes" aria-label="PRODLab: ir para Restaurantes">${marca()}</button>
+    <nav class="abas" aria-label="Seções do painel">${links}</nav>
+    <div class="dir"><button class="btn peq" data-acao="novo">+ Novo restaurante</button>
+      ${st.sessao ? `<span class="div" aria-hidden="true"></span><button class="perfil" data-acao="perfil" aria-expanded="false" aria-controls="menuPerfil"><span class="av" aria-hidden="true">${esc((st.nome || email || '?')[0].toUpperCase())}</span>${esc(primeiro(st.nome) || email)} ▾</button>` : ''}
+    </div>
+    <button class="hamb" data-acao="menu" aria-label="Abrir menu" aria-expanded="false" aria-controls="menuMob">☰</button>
+  </header>
+  <div class="menu-perfil" id="menuPerfil" hidden>
+    <b>${esc(st.nome)}</b><div class="sub">${esc(email)}</div>
+    <label class="campo" style="margin-top:.8rem"><span>Seu nome (aparece em "Quem visitou" e no PDF)</span><input class="inp" data-nome-usuario value="${esc(st.nome)}"></label>
+    <button class="btn cont peq" data-acao="sair">Sair</button>
+  </div>
+  <div class="menu-mob" id="menuMob" hidden><nav aria-label="Menu">
+    ${links.replaceAll('<a ', '<a data-fecha ')}
+    <button class="it" data-acao="novo">+ Novo restaurante</button>
+    ${st.sessao ? `<div style="border-top:1px solid var(--linha);margin-top:.4rem;padding:.8rem .6rem 0"><b>${esc(st.nome)}</b><div class="sub">${esc(email)}</div>
+      <label class="campo" style="margin-top:.6rem"><span>Seu nome</span><input class="inp" data-nome-usuario value="${esc(st.nome)}"></label></div>
+      <button class="it" data-acao="sair">Sair</button>` : ''}
+  </nav></div>`;
+}
+
+// ---------------- Restaurantes ----------------
+function statusAuto(d) {
+  if (d.autoavaliacao) return ['Recebida', 'd-verde'];
+  if (d.linkEnviado) return ['Aguardando', 'd-lar'];
+  return ['Não enviada', 'd-cinza'];
+}
+const rotVisita = (n) => (n === 24 ? 'Completa' : n === 0 ? 'Não iniciada' : `${n} de 24`);
+
+function telaLista() {
+  const todos = locais().sort((a, b) => (b.ficha?.dataVisita || '').localeCompare(a.ficha?.dataVisita || '') || (b.atualizadoEm || '').localeCompare(a.atualizadoEm || ''));
+  const emAnd = todos.filter((d) => { const n = contaVisita(d); return n > 0 && n < 24; });
+  const agu = todos.filter((d) => !d.autoavaliacao);
+  let lista = st.filtro === 'andamento' ? emAnd : st.filtro === 'aguardando' ? agu : todos;
+  const q = st.busca.trim().toLowerCase();
+  if (q) lista = lista.filter((d) => String(d.ficha?.nome || '').toLowerCase().includes(q));
+  const pill = (k, t, n) => `<button class="pill ${st.filtro === k ? 'on' : ''}" data-filtro="${k}" aria-pressed="${st.filtro === k}">${t} (${n})</button>`;
+  const linhas = lista.map((d) => {
+    const n = contaVisita(d); const [sa, sc] = statusAuto(d);
+    const sub = [dataCurta(d.ficha?.dataVisita), primeiro(d.ficha?.equipe)].filter(Boolean).join(' · ');
+    return { d, n, sa, sc, sub, nome: d.ficha?.nome || 'Sem nome', href: `#/r/${encodeURIComponent(d.id)}/ficha` };
   });
+  return `<main class="pag" id="conteudo">
+    <div class="cab"><h1>Restaurantes</h1><button class="btn" id="nm" style="display:none" data-acao="novo">+ Novo restaurante</button></div>
+    <div class="filtros" role="group" aria-label="Filtrar">${pill('todos', 'Todos', todos.length)}${pill('andamento', 'Visita em andamento', emAnd.length)}${pill('aguardando', 'Aguardando autoavaliação', agu.length)}
+      <input class="inp busca" type="search" placeholder="Buscar restaurante" aria-label="Buscar restaurante" data-busca value="${esc(st.busca)}"></div>
+    ${!todos.length ? `<div class="card vazio-txt">Nenhum restaurante ainda. Clique em <b>+ Novo restaurante</b> para começar.</div>` : !linhas.length ? `<div class="card vazio-txt">Nenhum restaurante neste filtro.</div>` : `
+    <div class="card tabela" style="padding:.4rem .6rem"><table class="t"><thead><tr><th scope="col">Restaurante</th><th scope="col">Visita</th><th scope="col">Autoavaliação</th><th scope="col"><span class="sr">Ações</span></th></tr></thead><tbody>
+      ${linhas.map((x) => `<tr><td><b>${esc(x.nome)}</b><div class="sub">${esc(x.sub)}</div></td>
+        <td><span class="barra" aria-hidden="true"><i style="width:${(x.n / 24) * 100}%"></i></span>${rotVisita(x.n)}</td>
+        <td><span class="dot ${x.sc}" aria-hidden="true"></span>${x.sa}</td>
+        <td style="text-align:right"><a class="btn cont peq" href="${x.href}" aria-label="Abrir ${esc(x.nome)}">Abrir</a></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="lista-cards">${linhas.map((x) => `<div class="card lc"><div><b>${esc(x.nome)}</b><div class="sub">${esc(x.sub)}</div></div><a class="btn cont peq" href="${x.href}" aria-label="Abrir ${esc(x.nome)}">Abrir</a>
+      <div style="grid-column:1/-1;display:flex;align-items:center;gap:.6rem"><span class="barra" style="flex:1" aria-hidden="true"><i style="width:${(x.n / 24) * 100}%"></i></span><span style="font-size:.88rem;white-space:nowrap">Visita: ${rotVisita(x.n)}</span></div>
+      <div style="grid-column:1/-1;font-size:.9rem"><span class="dot ${x.sc}" aria-hidden="true"></span>Autoavaliação: ${x.sa}</div></div>`).join('')}</div>`}
+  </main>`;
 }
 
-// ---------------- 3. Resultados ----------------
-function cartaoNumero(titulo, valor, sub, cor) {
-  return `<div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 text-center">
-    <span class="text-[11px] font-bold text-gray-400 uppercase tracking-wider">${titulo}</span>
-    <div class="text-3xl font-extrabold ${cor} mt-1">${valor}</div><div class="text-xs font-medium text-gray-500 mt-1">${sub}</div></div>`;
+// ---------------- Autoavaliações ----------------
+function ligadaA(l) {
+  return locais().find((d) => d.autoavaliacao && d.autoavaliacao.origemId === l.id) || null;
 }
-
-function tabelaLacunas(lista, editavel = false) {
-  if (!lista.length) return '<p class="text-sm text-gray-400">Nenhuma lacuna priorizada ainda. Atribua <strong>impacto</strong> às práticas com nota menor que 3 (na coleta, em "Depois da visita").</p>';
-  return `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-xs text-gray-500 border-b">
-    <th class="py-2 pr-2">#</th><th class="pr-2">Prática</th><th class="pr-2">Nota</th><th class="pr-2">Impacto</th><th class="pr-2">Fator</th><th class="pr-2">Prioridade</th><th>Projeto</th></tr></thead><tbody>
-    ${lista.map((l, i) => `<tr class="border-b border-gray-50"><td class="py-2 pr-2 font-bold text-gray-400">${i + 1}</td>
-      <td class="pr-2"><span class="font-mono text-xs font-bold text-blue-700">${l.id}</span> ${esc(l.nome)} ${l.critica ? '<span class="text-[9px] font-bold text-rose-700">CRÍTICA</span>' : ''}</td>
-      <td class="pr-2">${l.nota}</td><td class="pr-2">${l.impacto}</td><td class="pr-2">${fmt(l.fatorCritico)}</td>
-      <td class="pr-2 whitespace-nowrap"><strong>${fmt(l.prioridade)}</strong> <span class="text-[10px] px-1.5 py-0.5 rounded ${COR_CLASSE[l.classificacao]}">${l.classificacao}</span></td><td>${l.projeto}</td></tr>`).join('')}
-    </tbody></table></div>`;
-}
-
-function renderResultados() {
-  recalcular();
-  const r = resultado;
-  const onda = r.ondaSugerida;
-  $('#aba-resultados').innerHTML = `
-  <div class="space-y-5">
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-      ${cartaoNumero('Maturidade global', fmt(r.maturidadeGlobal), esc(r.interpretacaoGlobal), 'text-blue-700')}
-      ${cartaoNumero('Cobertura', r.cobertura + '%', `${r.praticasAvaliadas}/24 • ${r.statusCobertura}`, r.cobertura >= 80 ? 'text-emerald-600' : 'text-amber-600')}
-      ${cartaoNumero('Críticas com nota 0–1', r.totalAlertasCriticos, r.alertasCriticos.map((a) => a.id).join(', ') || 'nenhuma', 'text-rose-600')}
-      ${cartaoNumero('Lacunas alta/muito alta', r.lacunasAltaPrioridade, `${r.lacunas.length} lacunas priorizadas`, 'text-rose-600')}
-    </div>
-    ${r.avisos.length ? `<div class="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-sm text-amber-900 space-y-1"><p class="font-bold">Antes de concluir, confira:</p><ul class="list-disc pl-5">${r.avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div>` : ''}
-    <div class="grid lg:grid-cols-12 gap-5">
-      <div class="lg:col-span-6 bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
-        <h2 class="font-bold text-gray-900 mb-3">Perfil das 8 dimensões</h2>
-        <div class="max-w-sm mx-auto"><canvas id="graficoRadar"></canvas></div>
-      </div>
-      <div class="lg:col-span-6 bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
-        <h2 class="font-bold text-gray-900 mb-3">Maturidade por dimensão</h2>
-        <table class="w-full text-sm"><tbody>
-        ${r.dimensoes.map((d) => `<tr class="border-b border-gray-50"><td class="py-2 font-mono text-xs font-bold text-blue-700">${d.codigo}</td><td class="text-gray-700">${esc(d.nome)}</td>
-          <td class="text-right font-bold">${fmt(d.media)}</td><td class="text-right text-xs text-gray-500 pl-2">${d.avaliadas}/${d.total}</td><td class="text-right text-xs pl-2">${esc(d.interpretacao)}</td></tr>`).join('')}
-        </tbody></table>
-      </div>
-    </div>
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
-      <h2 class="font-bold text-gray-900">Cinco maiores prioridades</h2>
-      <p class="text-xs text-gray-500 mb-3">Prioridade = (3 − Nota) × Impacto × Fator crítico (1,25 nas práticas críticas). ≤2,5 Baixa • ≤5 Média • ≤7,5 Alta • &gt;7,5 Muito alta.</p>
-      ${tabelaLacunas(r.top5Lacunas)}
-    </div>
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
-      <h2 class="font-bold text-gray-900">Portfólio de projetos PR01–PR08</h2>
-      <p class="text-xs text-gray-500 mb-3">Prioritário: dimensão &lt;1,5 ou prática crítica com nota 0–1 • Relevante: 1,5–2,24 • Aperfeiçoamento: ≥2,25. Classificação orientativa.</p>
-      <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-xs text-gray-500 border-b"><th class="py-2">Projeto</th><th>Tema</th><th class="text-right">Maturidade</th><th class="text-right">Lacunas</th><th class="text-right">Prior. média</th><th class="text-right">Situação</th></tr></thead><tbody>
-      ${r.portfolio.map((p) => `<tr class="border-b border-gray-50"><td class="py-2 font-bold">${p.projeto}</td><td>${esc(p.nome)}</td><td class="text-right">${fmt(p.maturidade)}</td><td class="text-right">${p.lacunas}</td><td class="text-right">${fmt(p.prioridadeMedia)}</td>
-        <td class="text-right"><span class="text-[11px] font-bold px-2 py-0.5 rounded ${COR_SITUACAO[p.situacao]}">${p.situacao}</span></td></tr>`).join('')}
-      </tbody></table></div>
-    </div>
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-      <h2 class="font-bold text-gray-900">Roadmap (ROAD-Rest)</h2>
-      ${onda ? `<div class="p-3 rounded-xl bg-blue-50 border border-blue-100 text-sm"><span class="font-bold text-blue-900">Onda sugerida: ${esc(onda.nome)}</span><br><span class="text-blue-900/80">${esc(onda.motivo)}</span></div>` : ''}
-      <div class="grid md:grid-cols-4 gap-3">
-        ${CFG.ondas.map((o) => `<div class="p-3 rounded-xl border ${onda && onda.id === o.id ? 'border-blue-500 bg-blue-50/50' : 'border-gray-200'} text-xs space-y-1">
-          <p class="font-bold text-sm text-gray-900">${esc(o.nome)}</p><p class="text-gray-600">${esc(o.objetivo)}</p>
-          <p><strong>Projetos:</strong> ${o.projetos.join(', ')}</p><p class="text-gray-500"><strong>Gate:</strong> ${esc(o.gate)}</p></div>`).join('')}
-      </div>
-      <details class="text-sm"><summary class="font-semibold text-gray-700">Dependências entre projetos ▾</summary>
-        <ul class="mt-2 space-y-1 text-gray-600">${CFG.dependencias.map((d) => `<li><strong>${esc(d.nome)}</strong> (${d.origem} → ${d.destino}): ${esc(d.texto)}</li>`).join('')}</ul></details>
-    </div>
-    <div class="flex justify-end"><button data-ir="relatorio" class="px-5 py-2.5 bg-blue-700 text-white font-semibold rounded-xl hover:bg-blue-800">Montar relatório →</button></div>
-  </div>`;
-  desenharRadar($('#graficoRadar'));
-}
-
-function desenharRadar(canvas, animar = true) {
-  if (!canvas || !window.Chart) return null;
-  const ch = new Chart(canvas.getContext('2d'), {
-    type: 'radar',
-    data: {
-      labels: resultado.dimensoes.map((d) => d.codigo),
-      datasets: [{ label: 'Maturidade', data: resultado.dimensoes.map((d) => d.media ?? 0), fill: true, backgroundColor: 'rgba(0,102,51,0.18)', borderColor: '#006633', borderWidth: 2, pointBackgroundColor: '#003366', pointRadius: 4 }]
-    },
-    options: {
-      animation: animar ? undefined : false, responsive: animar, devicePixelRatio: animar ? undefined : 2,
-      scales: { r: { min: 0, max: 3, ticks: { stepSize: 1, color: '#94a3b8', backdropColor: 'transparent' }, grid: { color: '#e5e7eb' }, angleLines: { color: '#e5e7eb' }, pointLabels: { font: { size: 12, weight: 'bold' }, color: '#003366' } } },
-      plugins: { legend: { display: false } }
-    }
+function telaAutos() {
+  if (!st.supa) return `<main class="pag"><h1>Autoavaliações</h1><div class="card vazio-txt">O banco de dados não está configurado neste computador.</div></main>`;
+  const rows = [...st.autos].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+  const quando = (l) => (l.created_at ? new Date(l.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', ' ·').replace(':', 'h') : '');
+  const it = rows.map((l, i) => {
+    const d = ligadaA(l);
+    return { l, i, d, nome: l.nome_restaurante || 'Sem nome', q: quando(l), sit: d ? ['Ligada à visita', 'd-verde'] : ['Sem visita (QR do banner)', 'd-lar'] };
   });
-  if (canvas.id === 'graficoRadar') { radar?.destroy(); radar = ch; }
-  return ch;
+  const acao = (x, curto) => (x.d
+    ? `<button class="btn cont peq" data-acao="verAuto" data-i="${x.l.id}">${curto ? 'Ver' : 'Ver respostas'}</button>`
+    : `<button class="btn peq" data-acao="ligarAuto" data-i="${x.l.id}">Ligar a um restaurante</button>`);
+  return `<main class="pag"><h1>Autoavaliações</h1>
+    <p class="sub" style="margin-bottom:1rem">Respostas que os donos enviaram pelo formulário. As que vieram pelo QR do banner ainda não estão ligadas a nenhum restaurante.</p>
+    ${!rows.length ? `<div class="card vazio-txt">Nenhuma autoavaliação recebida ainda.</div>` : `
+    <div class="card tabela" style="padding:.4rem .6rem"><table class="t"><thead><tr><th scope="col">Recebida em</th><th scope="col">Restaurante</th><th scope="col">Situação</th><th scope="col"><span class="sr">Ações</span></th></tr></thead><tbody>
+      ${it.map((x) => `<tr><td>${esc(x.q)}</td><td><b>${esc(x.nome)}</b>${x.d && x.d.ficha?.nome && x.d.ficha.nome !== x.nome ? `<div class="sub">ligada a ${esc(x.d.ficha.nome)}</div>` : ''}</td><td><span class="dot ${x.sit[1]}" aria-hidden="true"></span>${x.sit[0]}</td>
+        <td style="text-align:right;white-space:nowrap">${x.d ? '' : `<button class="btn cont peq" data-acao="verAuto" data-i="${x.l.id}" style="margin-right:.4rem">Ver</button>`}${acao(x)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="lista-cards">${it.map((x) => `<div class="card lc"><div><b>${esc(x.nome)}</b><div class="sub">${esc(x.q)}</div></div>${x.d ? acao(x, true) : `<button class="btn cont peq" data-acao="verAuto" data-i="${x.l.id}">Ver</button>`}
+      <div style="grid-column:1/-1;font-size:.9rem"><span class="dot ${x.sit[1]}" aria-hidden="true"></span>${x.sit[0]}</div>${x.d ? '' : `<span style="grid-column:1/-1">${acao(x)}</span>`}</div>`).join('')}</div>`}
+  </main>`;
 }
 
-// ---------------- 4. Relatório ----------------
-function opcoesPraticas(selecionada, filtro) {
-  const lista = resultado.praticas.filter(filtro);
-  return `<option value="">— escolher —</option>` + lista.map((p) => `<option value="${p.id}" ${selecionada === p.id ? 'selected' : ''}>${p.id} ${esc(p.nome)} (nota ${p.nota})</option>`).join('');
+function respostasCruas(l) {
+  let r = l.respostas; if (typeof r === 'string') { try { r = JSON.parse(r); } catch { r = {}; } }
+  return r || {};
 }
 
-function renderRelatorio() {
-  recalcular();
-  const s = diag.sintese;
-  const fortes = s.pontosFortes.map((pf, i) => `
-    <div class="grid md:grid-cols-3 gap-2 p-3 rounded-xl border border-gray-100">
-      <select data-sint="pontosFortes" data-i="${i}" data-k="codigo" class="px-2 py-2 border border-gray-200 rounded-lg text-sm">${opcoesPraticas(pf.codigo, (p) => p.avaliada && p.nota >= 2)}</select>
-      <input data-sint="pontosFortes" data-i="${i}" data-k="evidencia" value="${esc(pf.evidencia)}" placeholder="Evidência" class="px-3 py-2 border border-gray-200 rounded-lg text-sm">
-      <input data-sint="pontosFortes" data-i="${i}" data-k="relevancia" value="${esc(pf.relevancia)}" placeholder="Por que é relevante?" class="px-3 py-2 border border-gray-200 rounded-lg text-sm">
-    </div>`).join('');
-  const lacunas = resultado.top5Lacunas.map((l) => `
-    <div class="p-3 rounded-xl border border-gray-100 space-y-1">
-      <p class="text-sm"><span class="font-mono text-xs font-bold text-blue-700">${l.id}</span> <strong>${esc(l.nome)}</strong> — prioridade ${fmt(l.prioridade)} (${l.classificacao}) • ${l.projeto} • evidência: ${l.evidencias.join(' + ') || '—'}</p>
-      <input data-sint-problema="${l.id}" value="${esc(s.problemas[l.id] ?? l.observacao)}" placeholder="Problema observado" class="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm">
-    </div>`).join('') || '<p class="text-sm text-gray-400">Sem lacunas priorizadas. Atribua impacto na coleta.</p>';
-  const melhorias = s.melhorias.map((m, i) => {
-    const pr = m.codigo ? praticaPorId[m.codigo] : null;
-    const sugest = pr ? (CFG.indicadoresSugeridos[pr.dimensao] || []).join(', ') : '';
-    return `
-    <div class="p-3 rounded-xl border border-gray-200 space-y-2">
-      <p class="text-xs font-bold text-gray-500">Melhoria ${i + 1}</p>
-      <div class="grid md:grid-cols-2 gap-2">
-        <select data-sint="melhorias" data-i="${i}" data-k="codigo" class="px-2 py-2 border border-gray-200 rounded-lg text-sm">${opcoesPraticas(m.codigo, (p) => p.ehLacuna)}</select>
-        <select data-sint="melhorias" data-i="${i}" data-k="horizonte" class="px-2 py-2 border border-gray-200 rounded-lg text-sm"><option value="">Horizonte</option>${CFG.horizontes.map((h) => `<option ${m.horizonte === h.id ? 'selected' : ''} title="${esc(h.descricao)}">${h.id}</option>`).join('')}</select>
-        <input data-sint="melhorias" data-i="${i}" data-k="problema" value="${esc(m.problema)}" placeholder="Problema / causa" class="px-3 py-2 border border-gray-200 rounded-lg text-sm">
-        <input data-sint="melhorias" data-i="${i}" data-k="acao" value="${esc(m.acao)}" placeholder="Ação proposta" class="px-3 py-2 border border-gray-200 rounded-lg text-sm">
-        <input data-sint="melhorias" data-i="${i}" data-k="resultado" value="${esc(m.resultado)}" placeholder="Resultado esperado" class="px-3 py-2 border border-gray-200 rounded-lg text-sm">
-        <input data-sint="melhorias" data-i="${i}" data-k="indicador" value="${esc(m.indicador)}" placeholder="Indicador sugerido" list="ind-${i}" class="px-3 py-2 border border-gray-200 rounded-lg text-sm">
-        <datalist id="ind-${i}">${sugest.split(', ').filter(Boolean).map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
-      </div>
-    </div>`;
-  }).join('');
-
-  $('#aba-relatorio').innerHTML = `
-  <div class="space-y-5">
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-      <h2 class="font-bold text-gray-900">Pontos fortes <span class="text-xs font-normal text-gray-500">(até 3, práticas com nota ≥2)</span></h2>${fortes}
-    </div>
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-      <h2 class="font-bold text-gray-900">Principais lacunas <span class="text-xs font-normal text-gray-500">(5 maiores prioridades, calculadas)</span></h2>${lacunas}
-    </div>
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-      <h2 class="font-bold text-gray-900">Três propostas de melhoria</h2>
-      <p class="text-xs text-gray-500">Escolha considerando prioridade, facilidade, dependências, benefício esperado e porte do estabelecimento. ${esc(CFG.regraDidatica.split('. ')[1] || '')}</p>
-      ${melhorias}
-    </div>
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-2">
-      <h2 class="font-bold text-gray-900">Conclusão da equipe</h2>
-      <textarea data-sint-conclusao rows="4" placeholder="Síntese da situação do estabelecimento, principais aprendizados e limitações do diagnóstico." class="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm">${esc(s.conclusao)}</textarea>
-    </div>
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-blue-100 space-y-3">
-      <div class="flex flex-col md:flex-row md:items-center justify-between gap-2">
-        <div><h2 class="font-bold text-gray-900">Copiloto IA <span class="text-xs font-normal text-gray-500">(opcional)</span></h2>
-          <p class="text-xs text-gray-500">Gera um rascunho de plano 5W2H para as 3 melhorias. Não altera notas. Revise antes de entregar ao restaurante.</p></div>
-        <button id="btnIA" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl">Gerar rascunho com IA</button>
-      </div>
-      <div id="saidaIA" class="prose-ia text-sm text-gray-700 bg-gray-50 p-4 rounded-xl border border-gray-200 ${diag.devolutivaIA ? '' : 'hidden'}">${diag.devolutivaIA ? window.marked?.parse(diag.devolutivaIA) ?? esc(diag.devolutivaIA) : ''}</div>
-      ${diag.devolutivaIA ? '<label class="flex items-center gap-2 text-xs text-gray-600"><input type="checkbox" id="chkIAnoPDF" checked> incluir rascunho da IA no PDF</label>' : ''}
-    </div>
-    <div class="flex flex-wrap gap-2 justify-end">
-      <button id="btnPrevia" class="px-5 py-2.5 bg-white border border-gray-300 font-semibold rounded-xl hover:bg-gray-50">Atualizar prévia</button>
-      <button id="btnImprimir" class="px-5 py-2.5 bg-white border border-gray-300 font-semibold rounded-xl hover:bg-gray-50" title="Abre a janela de impressão; escolha 'Salvar como PDF'">Imprimir / salvar PDF</button>
-      <button id="btnPDF" class="px-5 py-2.5 bg-gray-900 text-white font-semibold rounded-xl hover:bg-black">Baixar PDF</button>
-    </div>
-    <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
-      <p class="text-xs font-bold text-gray-400 uppercase mb-3">Prévia do relatório</p>
-      <div id="relatorioPDF"></div>
-    </div>
-  </div>`;
-  renderPrevia();
+function abrirDialogo(html, classe = '') {
+  let dlg = $('#dlg'); if (dlg) dlg.remove();
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="dlg" class="${classe}" aria-labelledby="dlgTit">${html}</dialog>`);
+  dlg = $('#dlg'); dlg.showModal();
+  dlg.addEventListener('close', () => dlg.remove());
+  return dlg;
 }
 
-function renderPrevia() {
-  recalcular();
-  const r = resultado; const f = diag.ficha; const s = diag.sintese;
-  const linha = (k, v) => v ? `<tr><th style="width:32%">${k}</th><td>${esc(v)}</td></tr>` : '';
-  const tipo = [...(f.tipo || []), f.tipoOutro].filter(Boolean).join(', ');
-  const canais = [...(f.canais || []), f.canalOutro].filter(Boolean).join(', ');
-  const fortes = s.pontosFortes.filter((p) => p.codigo);
-  const melhorias = s.melhorias.filter((m) => m.codigo || m.acao);
-  const incluirIA = diag.devolutivaIA && ($('#chkIAnoPDF')?.checked ?? true);
-
-  // radar como imagem (o PDF não captura canvas animado de forma confiável)
-  let imgRadar = '';
-  const off = document.createElement('canvas'); off.width = 420; off.height = 420;
-  off.style.cssText = 'position:fixed;left:-9999px;top:0;width:420px;height:420px';
-  document.body.appendChild(off);
-  const ch = desenharRadar(off, false);
-  if (ch) { imgRadar = ch.toBase64Image(); ch.destroy(); }
-  off.remove();
-
-  $('#relatorioPDF').innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #003366;padding-bottom:8px">
-      <div><div style="font-size:10px;font-weight:700;color:#006633;letter-spacing:.08em">PRODLAB • UNIVERSIDADE DE BRASÍLIA</div>
-        <div style="font-size:20px;font-weight:900;color:#003366">Diagnóstico de Gestão do Restaurante</div>
-        <div style="font-size:14px;font-weight:700">${esc(f.nome || 'Estabelecimento')}</div></div>
-      <div style="text-align:right;font-size:10px;color:#6b7280">MM-Rest / IDM-Rest / ROAD-Rest V1.0<br>Visita: ${esc((f.dataVisita || '').split('-').reverse().join('/'))}</div>
-    </div>
-    <h2>1. Identificação</h2>
-    <table>${linha('Estabelecimento', f.nome)}${linha('Região', f.regiao)}${linha('Tipo', tipo)}${linha('Canais de venda', canais)}${linha('Funcionários / lugares', [f.funcionarios, f.lugares].filter(Boolean).join(' / '))}${linha('Entrevistado(s)', [f.entrevistados, f.funcao].filter(Boolean).join(' — '))}${linha('Equipe', f.equipe)}${linha('Descrição', f.descricao)}</table>
-    <h2>2. Resultado geral</h2>
-    <div class="evitar-quebra" style="display:flex;gap:16px;align-items:center">
-      ${imgRadar ? `<img src="${imgRadar}" style="width:230px;height:230px">` : ''}
-      <div style="flex:1">
-        <table>
-          <tr><th>Maturidade global</th><td><strong>${fmt(r.maturidadeGlobal)}</strong> / 3 — ${esc(r.interpretacaoGlobal)}</td></tr>
-          <tr><th>Cobertura</th><td>${r.cobertura}% (${r.praticasAvaliadas} de 24 práticas) — ${r.statusCobertura}</td></tr>
-          <tr><th>Práticas críticas com nota 0–1</th><td>${r.totalAlertasCriticos}${r.alertasCriticos.length ? ' (' + r.alertasCriticos.map((a) => a.id).join(', ') + ')' : ''}</td></tr>
-          ${r.ondaSugerida ? `<tr><th>Onda sugerida</th><td>${esc(r.ondaSugerida.nome)}</td></tr>` : ''}
-        </table>
-        <table><tr><th>Dim.</th><th>Dimensão</th><th>Média</th><th>Interpretação</th></tr>
-          ${r.dimensoes.map((d) => `<tr><td>${d.codigo}</td><td>${esc(d.nome)}</td><td>${fmt(d.media)}</td><td>${esc(d.interpretacao)}</td></tr>`).join('')}</table>
-      </div>
-    </div>
-    ${fortes.length ? `<h2>3. Pontos fortes</h2><table><tr><th>Prática</th><th>Evidência</th><th>Por que é relevante</th></tr>
-      ${fortes.map((p) => `<tr><td>${p.codigo} ${esc(praticaPorId[p.codigo]?.nome)}</td><td>${esc(p.evidencia)}</td><td>${esc(p.relevancia)}</td></tr>`).join('')}</table>` : ''}
-    <h2>${fortes.length ? 4 : 3}. Principais lacunas</h2>
-    ${r.top5Lacunas.length ? `<table><tr><th>#</th><th>Prática</th><th>Problema observado</th><th>Evid.</th><th>Nota</th><th>Imp.</th><th>Prior.</th><th>Proj.</th></tr>
-      ${r.top5Lacunas.map((l, i) => `<tr><td>${i + 1}</td><td>${l.id} ${esc(l.nome)}${l.critica ? ' (crítica)' : ''}</td><td>${esc(s.problemas[l.id] ?? l.observacao)}</td><td>${l.evidencias.join('+')}</td><td>${l.nota}</td><td>${l.impacto}</td><td>${fmt(l.prioridade)} ${l.classificacao}</td><td>${l.projeto}</td></tr>`).join('')}</table>` : '<p>Sem lacunas priorizadas.</p>'}
-    <div class="evitar-quebra"><h2>${fortes.length ? 5 : 4}. Propostas de melhoria</h2>
-    ${melhorias.length ? `<table><tr><th>Prática</th><th>Problema/causa</th><th>Ação proposta</th><th>Resultado esperado</th><th>Horizonte</th><th>Indicador</th></tr>
-      ${melhorias.map((m) => `<tr><td>${esc(m.codigo)} ${esc(praticaPorId[m.codigo]?.nome || '')}</td><td>${esc(m.problema)}</td><td>${esc(m.acao)}</td><td>${esc(m.resultado)}</td><td>${esc(m.horizonte)}</td><td>${esc(m.indicador)}</td></tr>`).join('')}</table>` : '<p>Ainda não definidas.</p>'}</div>
-    <div class="evitar-quebra"><h2>${fortes.length ? 6 : 5}. Portfólio de projetos</h2>
-    <table><tr><th>Projeto</th><th>Tema</th><th>Maturidade</th><th>Lacunas</th><th>Situação</th></tr>
-      ${r.portfolio.map((p) => `<tr><td>${p.projeto}</td><td>${esc(p.nome)}</td><td>${fmt(p.maturidade)}</td><td>${p.lacunas}</td><td>${p.situacao}</td></tr>`).join('')}</table></div>
-    ${s.conclusao ? `<div class="evitar-quebra"><h2>Conclusão da equipe</h2><p style="white-space:pre-wrap">${esc(s.conclusao)}</p></div>` : ''}
-    ${incluirIA ? `<h2>Anexo — rascunho de plano de ação (gerado com IA e revisado pela equipe)</h2><div class="prose-ia">${window.marked?.parse(diag.devolutivaIA) ?? esc(diag.devolutivaIA)}</div>` : ''}
-    <h2>Anexo — Avaliação das 24 práticas</h2>
-    <table><tr><th>Código</th><th>Prática</th><th>Nota</th><th>Evid.</th><th>O que foi encontrado</th></tr>
-      ${r.praticas.map((p) => `<tr><td>${p.id}${p.critica ? '*' : ''}</td><td>${esc(p.nome)}</td><td>${p.nota ?? '—'}</td><td>${p.evidencias.join('+')}</td><td>${esc(p.observacao)}</td></tr>`).join('')}</table>
-    <p style="font-size:10px;color:#6b7280;margin-top:8px">* prática crítica (fator 1,25). Escala: 0 não identificado • 1 informal • 2 estruturado • 3 gerenciado • N/A não avaliado. Instrumento acadêmico e gerencial; não substitui auditoria sanitária ou fiscalização.</p>`;
+function verAuto(id) {
+  const l = st.autos.find((x) => String(x.id) === String(id)); if (!l) return;
+  const r = respostasCruas(l);
+  const notas = S.deLinhaRemota(l).autoavaliacao.notas;
+  const extra = [['Quem respondeu', r._respondente?.texto], ['WhatsApp', r._contato?.texto], ['Comentário', r._comentario?.texto]].filter((x) => x[1]);
+  abrirDialogo(`<div class="dc"><h1 id="dlgTit" style="font-size:1.2rem">${esc(l.nome_restaurante || 'Sem nome')}</h1>
+    ${extra.map(([k, v]) => `<p><b>${k}:</b> ${esc(v)}</p>`).join('')}
+    <ul class="resp-dono">${CFG.praticas.map((p) => { const n = notas[p.id]; const s = SIMPLES[p.id];
+      const txt = n === undefined ? '<i>Sem resposta</i>' : (n === 'N/A' ? 'Não sei / não se aplica' : esc(s?.opcoes?.[n] ?? n));
+      return `<li><div class="cod">${p.id} · ${esc(p.nome)}</div><div style="font-weight:700">${esc(s?.pergunta || p.pergunta)}</div><div>${txt}</div></li>`; }).join('')}</ul></div>
+    <div class="df"><button class="btn" data-fechar>Fechar</button></div>`);
 }
 
-function baixarPDF() {
-  renderPrevia();
-  if (!window.html2pdf) { window.print(); return; }
-  const nome = (diag.ficha.nome || 'restaurante').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').toLowerCase();
-  // Gera a partir de uma cópia com largura fixa de A4 (190 mm úteis ≈ 718 px), igual no celular e no computador.
-  // scrollX/scrollY = 0 evita a página em branco quando a tela está rolada.
-  const y = window.scrollY;
-  const original = $('#relatorioPDF'); original.id = 'relatorioPDF_prev';
-  const copia = document.createElement('div');
-  copia.id = 'relatorioPDF'; copia.style.width = '718px'; copia.style.background = '#fff';
-  copia.innerHTML = original.innerHTML;
-  document.body.appendChild(copia);
-  const btn = $('#btnPDF'); if (btn) { btn.disabled = true; btn.textContent = 'Gerando PDF…'; }
-  const worker = window.html2pdf().set({
-    margin: [10, 10, 12, 10], filename: `diagnostico_${nome}.pdf`, image: { type: 'jpeg', quality: 0.95 },
-    html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-    pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.evitar-quebra'] }
-  }).from(copia).save();
-  // o "worker" do html2pdf não implementa catch/finally de verdade: embrulha numa Promise
-  return new Promise((ok, falha) => worker.then(ok, falha))
-    .catch((e) => toast('Erro ao gerar PDF: ' + e.message + '. Use "Imprimir / salvar PDF".', 6000))
-    .finally(() => { copia.remove(); original.id = 'relatorioPDF'; window.scrollTo(0, y); if (btn) { btn.disabled = false; btn.textContent = 'Baixar PDF'; } });
+function ligarAuto(id) {
+  const l = st.autos.find((x) => String(x.id) === String(id)); if (!l) return;
+  const opts = locais().sort((a, b) => String(a.ficha?.nome).localeCompare(String(b.ficha?.nome)));
+  if (!opts.length) return toast('Crie o restaurante primeiro (+ Novo restaurante).', 4000);
+  abrirDialogo(`<form method="dialog" id="fLigar" data-linha="${l.id}"><div class="dc"><h1 id="dlgTit" style="font-size:1.2rem">Ligar a um restaurante</h1>
+    <p>Resposta enviada como <b>${esc(l.nome_restaurante || 'Sem nome')}</b>. De qual restaurante ela é?</p>
+    <label class="campo"><span>Restaurante</span><select class="inp" id="selLigar">${opts.map((d) => `<option value="${esc(d.id)}">${esc(d.ficha?.nome || 'Sem nome')}${d.autoavaliacao ? ' (já tem autoavaliação)' : ''}</option>`).join('')}</select></label></div>
+    <div class="df"><button class="btn cont" value="cancelar" type="button" data-fechar>Cancelar</button><button class="btn" value="ok">Ligar</button></div></form>`);
 }
 
-// ---------------- IA (opcional) ----------------
-async function gerarIA() {
-  const saida = $('#saidaIA');
-  saida.classList.remove('hidden');
-  const chave = localStorage.getItem('GEMINI_KEY') || window.GEMINI_CONFIG?.API_KEY || window.APP_CONFIG?.GEMINI_API_KEY || '';
-  const modelo = window.GEMINI_CONFIG?.MODEL || 'gemini-3.6-flash';
-  if (!chave || chave.includes('SUA_')) {
-    saida.innerHTML = `<p class="text-amber-800"><strong>Chave do Gemini ausente.</strong> Defina em <code>geminiConfig.js</code> ou rode no console: <code>localStorage.setItem('GEMINI_KEY','sua_chave')</code>. O diagnóstico funciona normalmente sem a IA.</p>`;
-    return;
-  }
-  const r = resultado; const s = diag.sintese;
-  const escolhidas = s.melhorias.filter((m) => m.codigo).map((m) => resultado.praticas.find((p) => p.id === m.codigo));
-  const alvo = escolhidas.length ? escolhidas : r.top5Lacunas.slice(0, 3);
-  const contexto = alvo.map((l) => `- [${l.id}] ${l.nome} (${l.projeto}): nota ${l.nota}/3, impacto ${l.impacto ?? '—'}, prioridade ${l.prioridade ?? '—'}; evidência ${l.evidencias.join('+') || '—'}; observado: "${(s.problemas[l.id] ?? l.observacao) || 'sem registro'}"; ação de referência: ${praticaPorId[l.id].acaoSugerida}`).join('\n');
-  // Não enviamos nome do restaurante nem de pessoas para a IA.
-  const prompt = `Você apoia estudantes de Engenharia de Produção (ProdLab/UnB) num projeto de extensão.
-Diagnóstico de um restaurante (${(diag.ficha.tipo || []).join(', ') || 'tipo não informado'}, ~${diag.ficha.funcionarios || '?'} funcionários):
-- Maturidade global ${r.maturidadeGlobal}/3 (${r.interpretacaoGlobal}); cobertura ${r.cobertura}%; onda sugerida: ${r.ondaSugerida?.nome || '—'}.
-Melhorias a detalhar:
-${contexto}
-
-Escreva em Markdown, português do Brasil, direto e prático:
-1. **Leitura do diagnóstico** (3–4 frases).
-2. **Plano 5W2H** para cada melhoria (O quê, Por quê, Onde, Quem — cargo, Quando — dentro do horizonte, Como — passos mínimos, Quanto — custo qualitativo).
-3. **Indicador** simples para acompanhar cada melhoria.
-Regra: solução mínima viável — prefira checklist, ficha técnica, quadro visual, planilha, treinamento ou rotina antes de ERP/BI/automação. Não invente dados que não estejam acima.`;
-  saida.innerHTML = '<p class="text-indigo-700 font-semibold">Gerando rascunho…</p>';
-  try {
-    const resposta = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chave)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-    });
-    const data = await resposta.json();
-    if (data.error) throw new Error(data.error.message);
-    const texto = data.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || '';
-    if (!texto) throw new Error('A API não retornou texto.');
-    diag.devolutivaIA = texto; agendarSalvar(); renderRelatorio();
-  } catch (e) {
-    saida.innerHTML = `<p class="text-rose-700"><strong>Falha na IA:</strong> ${esc(e.message)}. O relatório continua funcionando sem ela.</p>`;
-  }
+// ---------------- Exportar ----------------
+function telaExportar() {
+  return `<main class="pag"><h1>Exportar dados</h1>
+    <p class="sub" style="margin-bottom:1rem">Os nomes dos restaurantes saem trocados por códigos (R01, R02…) na planilha.</p>
+    <div class="exp">
+      <div class="card"><h2>Planilha de todos</h2><p>Uma linha por restaurante, com as 24 notas, médias, prioridades e as respostas do dono. Abre no Excel.</p><button class="btn dl-mob" data-acao="csv">Baixar CSV</button></div>
+      <div class="card"><h2>Cópia de segurança</h2><p>Arquivo com todos os restaurantes que estão neste computador.</p><button class="btn cont dl-mob" data-acao="json">Baixar JSON</button></div>
+      <div class="card"><h2>Importar</h2><p>Trazer uma cópia de segurança feita antes.</p><label class="btn cont dl-mob">Escolher arquivo<input type="file" accept=".json,application/json" data-importar hidden></label></div>
+    </div></main>`;
 }
 
-// ---------------- Arquivo (lista, JSON, nuvem) ----------------
-async function renderArquivo() {
-  const locais = S.listarLocais();
-  $('#aba-arquivo').innerHTML = `
-  <div class="space-y-5">
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="font-bold text-gray-900">Meus diagnósticos (${locais.length})</h2>
-        <div class="flex flex-wrap gap-2">
-          <button id="btnExportar" class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50">Exportar atual (JSON)</button>
-          <label class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50 cursor-pointer">Importar JSON<input id="inpImportar" type="file" accept=".json,application/json" class="hidden"></label>
-          <button id="btnExportarTodos" class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50">Exportar todos (CSV)</button>
-        </div>
-      </div>
-      <p class="text-xs text-gray-500">Clique em <strong>abrir</strong> para trocar de restaurante. Os dados ficam no navegador deste aparelho: exporte o JSON depois de cada visita como cópia de segurança.</p>
-      <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-xs text-gray-500 border-b"><th class="py-2">Restaurante</th><th>Visita</th><th>Coleta</th><th>Maturidade</th><th></th></tr></thead><tbody>
-      ${locais.map((d) => { const rr = avaliarRestaurante(CFG, d.respostas); return `<tr class="border-b border-gray-50 ${d.id === diag.id ? 'bg-blue-50/50' : ''}">
-        <td class="py-2 font-semibold">${esc(d.ficha?.nome || 'Sem nome')}${d.remoteId ? ' <span class="text-[10px] text-emerald-700">☁</span>' : ''}</td><td>${esc((d.ficha?.dataVisita || '').split('-').reverse().join('/'))}</td>
-        <td>${rr.praticasAvaliadas}/24</td><td>${fmt(rr.maturidadeGlobal)}</td>
-        <td class="text-right whitespace-nowrap"><button data-abrir="${esc(d.id)}" class="text-blue-700 font-semibold text-xs mr-3">abrir</button><button data-excluir="${esc(d.id)}" class="text-rose-600 font-semibold text-xs">excluir</button></td></tr>`; }).join('')}
-      </tbody></table></div>
-    </div>
-    <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="font-bold text-gray-900">Nuvem (Supabase)</h2>
-        <div class="flex gap-2"><button id="btnSalvarNuvem" class="px-3 py-2 text-sm font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" ${supa && sessao ? '' : 'disabled'}>Salvar atual na nuvem</button>
-        <button id="btnListarNuvem" class="px-3 py-2 text-sm font-semibold rounded-xl border border-gray-300 hover:bg-gray-50 disabled:opacity-40" ${supa && sessao ? '' : 'disabled'}>Atualizar lista</button></div>
-      </div>
-      ${supa && sessao ? `<p class="text-xs text-gray-500">Conectada como <strong>${esc(sessao.user?.email)}</strong> · <button id="btnSair" class="text-blue-700 font-semibold">sair</button></p>` : ''}
-      <div id="listaNuvem" class="text-sm text-gray-500">${!supa ? 'Supabase não configurado (crie <code>config.js</code> na raiz a partir de <code>public/configExample.js</code>). O painel funciona normalmente só com o navegador.' : sessao ? 'Carregando…' : formLogin()}</div>
-    </div>
-  </div>`;
-  if (supa && sessao) listarNuvem();
-}
-
-function formLogin() {
-  return `<form id="fLogin" class="space-y-3 max-w-sm">
-    <p class="text-gray-600">Entre para ver as autoavaliações enviadas e salvar na nuvem.</p>
-    <label class="block"><span class="text-xs font-semibold text-gray-500">E-mail</span><input id="loginEmail" type="email" autocomplete="username" required class="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl"></label>
-    <label class="block"><span class="text-xs font-semibold text-gray-500">Senha</span><input id="loginSenha" type="password" autocomplete="current-password" required class="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl"></label>
-    <button class="px-4 py-2 text-sm font-semibold rounded-xl bg-blue-700 text-white hover:bg-blue-800">Entrar</button>
-    <p id="loginErro" class="text-rose-600 text-sm" role="alert"></p>
-  </form>`;
-}
-
-async function listarNuvem() {
-  const el = $('#listaNuvem'); if (!el) return;
-  try {
-    const linhas = await S.listarRemotos(supa);
-    window._linhasNuvem = linhas;
-    el.innerHTML = linhas.length ? `<table class="w-full text-sm"><thead><tr class="text-left text-xs text-gray-500 border-b"><th class="py-2">Enviado em</th><th>Restaurante</th><th>Origem</th><th></th></tr></thead><tbody>
-      ${linhas.map((l, i) => `<tr class="border-b border-gray-50"><td class="py-2">${l.created_at ? new Date(l.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td><td>${esc(l.nome_restaurante)} <span class="text-xs text-gray-400">${esc(l.regiao || '')}</span></td>
-        <td><span class="text-[11px] font-bold px-2 py-0.5 rounded ${l.dados ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}">${l.dados ? 'visita' : 'autoavaliação'}</span></td>
-        <td class="text-right"><button data-abrir-nuvem="${i}" class="text-blue-700 font-semibold text-xs">abrir</button></td></tr>`).join('')}</tbody></table>` : 'Nenhum registro na nuvem.';
-  } catch (e) { el.innerHTML = `<span class="text-rose-600">Erro ao listar: ${esc(e.message)}</span>`; }
+function baixar(nome, conteudo, tipo) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([conteudo], { type: tipo })); a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
 
 function exportarCSV() {
-  const cab = ['restaurante', 'regiao', 'data_visita', 'maturidade_global', 'cobertura_pct', ...CFG.dimensoes.map((d) => d.id), ...CFG.praticas.map((p) => p.id)];
-  const linhas = S.listarLocais().map((d) => {
+  const lista = locais().sort((a, b) => (a.criadoEm || '').localeCompare(b.criadoEm || ''));
+  const cab = ['codigo', 'data_visita', 'maturidade_global', 'interpretacao', 'cobertura_pct', ...CFG.dimensoes.map((d) => d.id),
+    ...CFG.praticas.map((p) => p.id), ...CFG.praticas.map((p) => 'impacto_' + p.id), ...CFG.praticas.map((p) => 'prioridade_' + p.id), ...CFG.praticas.map((p) => 'dono_' + p.id)];
+  const linhas = lista.map((d, i) => {
     const r = avaliarRestaurante(CFG, d.respostas);
-    const nome = d.ficha?.anonimizar ? `Restaurante ${d.id.slice(0, 6)}` : d.ficha?.nome;
-    return [nome, d.ficha?.regiao, d.ficha?.dataVisita, r.maturidadeGlobal, r.cobertura, ...r.dimensoes.map((x) => x.media), ...r.praticas.map((p) => p.nota)];
+    const dono = d.autoavaliacao?.notas || {};
+    return ['R' + String(i + 1).padStart(2, '0'), d.ficha?.dataVisita, r.maturidadeGlobal, r.interpretacaoGlobal, r.cobertura, ...r.dimensoes.map((x) => x.media),
+      ...r.praticas.map((p) => (p.nota === null ? '' : p.nota)), ...r.praticas.map((p) => p.impacto), ...r.praticas.map((p) => p.prioridade), ...CFG.praticas.map((p) => dono[p.id])];
   });
-  const csv = [cab, ...linhas].map((l) => l.map((v) => { const t = v === null || v === undefined ? '' : String(v).replace('.', ','); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(';')).join('\n');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'diagnosticos_prodlab.csv'; a.click();
+  const cel = (v) => { const t = v === null || v === undefined ? '' : String(v).replace('.', ','); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  baixar('diagnosticos_prodlab.csv', '﻿' + [cab, ...linhas].map((l) => l.map(cel).join(';')).join('\n'), 'text/csv');
 }
 
+function importar(arq) {
+  arq.text().then((txt) => {
+    try {
+      const obj = JSON.parse(txt);
+      const itens = Array.isArray(obj) ? obj : [obj];
+      let n = 0;
+      for (const x of itens) { const d = S.importarJSON(JSON.stringify(x)); d.pendente = true; S.gravarLocalBruto(d); n++; }
+      enviarPendentes(); toast(`${n} restaurante(s) importado(s)`); ir('restaurantes');
+    } catch (e) { toast('Não consegui ler o arquivo: ' + e.message, 5000); }
+  });
+}
+
+// ---------------- Restaurante: moldura ----------------
+function etapasFeitas(d) {
+  const n = contaVisita(d);
+  const r = avaliarRestaurante(CFG, d.respostas);
+  return {
+    ficha: !!(String(d.ficha?.nome || '').trim() && d.ficha?.consentimento),
+    visita: n === 24,
+    resultados: n > 0 && r.praticas.every((p) => !p.ehLacuna || p.impacto !== null),
+    relatorio: !!d.pdfBaixado
+  };
+}
+
+function fotoHTML(d) {
+  return d.ficha?.foto ? `<img src="${esc(d.ficha.foto)}" alt="">` : `<span aria-hidden="true">${esc((d.ficha?.nome || '?').trim()[0]?.toUpperCase() || '?')}</span>`;
+}
+
+function passos(atual, feitos, id) {
+  const P = [['ficha', 'Ficha'], ['visita', 'Visita'], ['resultados', 'Resultados'], ['relatorio', 'Relatório']];
+  return `<ul class="passos">${P.map(([k, t], i) => `<li class="${k === atual ? 'on' : ''} ${feitos[k] ? 'feito' : ''}"><a href="#/r/${encodeURIComponent(id)}/${k}" ${k === atual ? 'aria-current="step"' : ''}><span class="num" aria-hidden="true">${feitos[k] ? '✓' : i + 1}</span><span class="rot">${t}</span>${feitos[k] ? '<span class="sr"> (feito)</span>' : ''}</a></li>`).join('')}</ul>`;
+}
+
+function telaRest(r) {
+  diag = locais().find((d) => d.id === r.id) || null;
+  if (!diag) return `<main class="pag"><h1>Restaurante não encontrado</h1><p>Ele pode ter sido criado em outro computador. <a href="#/restaurantes">Voltar para Restaurantes</a></p></main>`;
+  diag.plano = diag.plano || { projetos: null, acoes: [] };
+  recalcular();
+  const feitos = etapasFeitas(diag);
+  const recolhido = localStorage.getItem(CHAVE_RECOLHIDO) === '1';
+  const nome = diag.ficha.nome || 'Sem nome';
+  const conteudo = { ficha: telaFicha, visita: telaVisita, resultados: telaResultados, relatorio: telaRelatorio }[r.etapa] || telaFicha;
+  return `<nav class="etapas-mob" aria-label="Etapas do restaurante"><div class="l1"><a class="volta" href="#/restaurantes" aria-label="Voltar para Restaurantes">‹</a><span class="foto">${fotoHTML(diag)}</span><b>${esc(nome)}</b></div>${passos(r.etapa, feitos, diag.id)}</nav>
+  <div class="rest ${recolhido ? 'recolhido' : ''}">
+    <aside class="lado" aria-label="Restaurante">
+      <button class="rec" data-acao="recolher" aria-label="${recolhido ? 'Abrir' : 'Recolher'} a barra lateral" aria-expanded="${!recolhido}">${recolhido ? '»' : '«'}</button>
+      <div class="foto">${fotoHTML(diag)}</div><div class="nome">${esc(nome)}</div><div class="bairro">${esc(enderecoCurto(diag.ficha.endereco))}</div>
+      ${passos(r.etapa, feitos, diag.id)}
+    </aside>
+    <main class="mi" id="conteudo"><div class="migalha"><a href="#/restaurantes">Restaurantes</a> › ${esc(nome)}</div>${conteudo(r)}</main>
+  </div>`;
+}
+const enderecoCurto = (e) => String(e || '').split(',').slice(0, 2).join(',').trim();
+
+function depoisDeRenderRest(r) {
+  if (r.etapa === 'ficha' || !r.etapa) desenharQR();
+  if (r.etapa === 'relatorio' && (r.sub || 'plano') === 'revisar') desenharMiniaturas();
+}
+
+// ---------------- Ficha ----------------
+function linkAuto(d = diag) {
+  const u = new URL('../responder/', location.href);
+  u.search = ''; u.hash = '';
+  if (d.ficha.nome) u.searchParams.set('r', d.ficha.nome);
+  if (d.ficha.regiao) u.searchParams.set('regiao', d.ficha.regiao);
+  u.searchParams.set('ref', d.id);
+  return u.toString();
+}
+function linkZap() {
+  const msg = `Olá! Aqui é ${primeiro(diag.ficha.equipe) || 'a equipe'}, do PRODLab da Universidade de Brasília. Antes da nossa visita, você pode responder este questionário sobre a gestão do restaurante? É só tocar no link: ${linkAuto()}`;
+  return 'https://wa.me/?text=' + encodeURIComponent(msg);
+}
+
+function mapaHTML(end) {
+  return end && end.trim().length > 4
+    ? `<div class="mapa com"><iframe title="Mapa: ${esc(end)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://www.google.com/maps?q=${encodeURIComponent(end)}&output=embed"></iframe></div>
+       <a style="display:inline-block;margin-top:.5rem;font-size:.88rem;font-weight:700" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(end)}">Abrir no Google Maps ↗</a>`
+    : `<div class="mapa vazio">Digite o endereço para ver o mapa.</div>`;
+}
+
+function telaFicha() {
+  const f = diag.ficha; const [sa, sc] = statusAuto(diag);
+  const quando = diag.autoavaliacao?.data ? ' em ' + dataCurta(diag.autoavaliacao.data) : '';
+  return `<h1 style="margin-bottom:1rem">Ficha</h1>
+  <div class="g2">
+    <section class="card" aria-labelledby="hId"><h2 id="hId">Identificação</h2>
+      <label class="campo"><span>Nome do restaurante</span><input class="inp" data-f="nome" value="${esc(f.nome)}" autocomplete="off"></label>
+      <div class="duas-f" style="display:grid;grid-template-columns:1fr 1fr;gap:.8rem">
+        <label class="campo"><span>Data da visita</span><input class="inp" type="date" data-f="dataVisita" value="${esc(f.dataVisita)}"></label>
+        <label class="campo"><span>Quem visitou</span><input class="inp" data-f="equipe" value="${esc(f.equipe)}"></label>
+      </div>
+      <label class="chk"><input type="checkbox" data-fb="consentimento" ${f.consentimento ? 'checked' : ''}><span class="box" aria-hidden="true"></span><span>O responsável autorizou o diagnóstico e o uso dos dados para fins acadêmicos e de extensão.</span></label>
+    </section>
+    <section class="card" aria-labelledby="hLoc"><h2 id="hLoc">Localização</h2>
+      <label class="campo"><span>Endereço <span style="display:inline;font-weight:400">(opcional)</span></span><input class="inp" data-f="endereco" value="${esc(f.endereco)}" placeholder="Ex.: Setor Leste Quadra 12, Gama – DF"></label>
+      <div id="slotMapa">${mapaHTML(f.endereco)}</div>
+      <div class="fotobox"><span class="foto">${fotoHTML(diag)}</span><div style="flex:1;font-size:.88rem"><b>Foto do restaurante</b> <span style="font-weight:400">(opcional)</span></div>
+        ${f.foto ? '<button class="link" data-acao="tirarFoto" style="margin-right:.6rem">remover</button>' : ''}
+        <label class="btn cont peq">${f.foto ? 'Trocar foto' : 'Adicionar foto'}<input type="file" accept="image/*" data-foto hidden></label></div>
+    </section>
+  </div>
+  <section class="card" aria-labelledby="hAuto"><h2 id="hAuto">Autoavaliação do dono</h2>
+    <div class="auto"><div class="qr" id="qr" role="img" aria-label="QR code do questionário deste restaurante"></div>
+      <div><p><b>Questionário que o dono responde sobre a gestão do restaurante.</b></p>
+        <ol><li>Ao marcar a visita, envie o link pelo WhatsApp.</li><li>Se ele ainda não respondeu, mostre o QR antes da entrevista.</li></ol>
+        <div><span class="dot ${sc}" aria-hidden="true"></span>${sa}${sa === 'Recebida' ? quando : ''}</div></div>
+      <div class="bts"><a class="btn zap" href="${esc(linkZap())}" target="_blank" rel="noopener" data-acao="enviouLink"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 21 3l-8.5 18-2.2-7.3L3 11.5Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>Enviar pelo WhatsApp</a>
+        <button class="btn cont" data-acao="copiarLink">Copiar link</button></div>
+    </div>
+  </section>
+  <div class="rodape-acao"><a class="btn" href="#/r/${encodeURIComponent(diag.id)}/visita">Começar a visita ›</a></div>`;
+}
+
+function desenharQR() {
+  const el = $('#qr'); if (!el) return;
+  if (!window.qrcode) { el.textContent = 'QR indisponível'; return; }
+  const q = window.qrcode(0, 'M'); q.addData(linkAuto()); q.make();
+  el.innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  const svg = el.querySelector('svg'); if (svg) { svg.setAttribute('width', '126'); svg.setAttribute('height', '126'); svg.setAttribute('aria-hidden', 'true'); }
+}
+
+function reduzirFoto(arq) {
+  return new Promise((ok, falha) => {
+    const img = new Image(); const url = URL.createObjectURL(arq);
+    img.onload = () => {
+      const lado = 400; const s = Math.min(1, lado / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => falha(new Error('imagem inválida')); img.src = url;
+  });
+}
+
+// ---------------- Visita ----------------
+function iVisita(r) { const i = Number(r.sub); return Number.isInteger(i) && i >= 0 && i < 24 ? i : (diag.ultimaPergunta ?? 0); }
+
+function pontosVisita(i) {
+  return CFG.praticas.map((p, k) => `<button class="${k === i ? 'a' : temNota(diag.respostas[p.id]) ? 'f' : ''}" data-iv="${k}" aria-label="Pergunta ${k + 1}: ${esc(p.nome)}${temNota(diag.respostas[p.id]) ? ' (respondida)' : ''}" ${k === i ? 'aria-current="step"' : ''}></button>`).join('');
+}
+
+function telaVisita(r) {
+  const i = iVisita(r); diag.ultimaPergunta = i;
+  const p = CFG.praticas[i]; const x = diag.respostas[p.id] || {};
+  const dono = diag.autoavaliacao?.notas?.[p.id];
+  const notaAtual = temNota(x) ? String(x.nota) : '';
+  const ev = x.evidencias || [];
+  const ultimo = i === 23;
+  return `<h1>Visita</h1>
+  <div class="prog"><div class="pontos" role="group" aria-label="Ir para a pergunta">${pontosVisita(i)}</div><span class="sub"><b>Pergunta ${i + 1} de 24</b> · ${DIM[p.dimensao].simples}</span></div>
+  <section class="card">
+    <div class="cod">${p.id} · ${esc(p.nome)}</div>
+    <h2 class="perg" id="pergTit" style="text-transform:none;letter-spacing:0;display:block">${esc(p.pergunta)}</h2>
+    <div class="obs"><b>O que observar:</b> ${esc(p.oQueProcurar)}</div>
+    <div role="radiogroup" aria-labelledby="pergTit">
+    ${['0', '1', '2', '3', 'N/A'].map((k) => `<label class="op">${dono !== undefined && String(dono) === k ? '<span class="dono">Resposta do dono</span>' : ''}<input type="radio" name="nota" value="${k}" data-nota="${p.id}" ${notaAtual === k ? 'checked' : ''}><span class="rad" aria-hidden="true"></span><span class="niv">${k}</span><span>${esc(p.rubricas[k])}</span></label>`).join('')}
+    </div>
+    <fieldset style="border:0;padding:0;margin:1rem 0 0"><legend style="font-weight:700;margin-bottom:.4rem">Como você confirmou? <span style="font-weight:400">(marque todas que valem)</span></legend>
+      <div class="conf">${EVID.map(([k, t]) => `<label class="chk"><input type="checkbox" value="${k}" data-ev="${p.id}" ${ev.includes(k) ? 'checked' : ''}><span class="box" aria-hidden="true"></span>${t}</label>`).join('')}</div></fieldset>
+    <label class="campo" style="margin:0"><span>O que você encontrou?</span><textarea class="inp" data-obs="${p.id}">${esc(x.observacao || '')}</textarea></label>
+  </section>
+  <div class="navv">${i > 0 ? `<a class="btn cont" href="#/r/${encodeURIComponent(diag.id)}/visita/${i - 1}">‹ Anterior</a>` : '<span class="btn cont" aria-disabled="true" style="opacity:.4">‹ Anterior</span>'}
+    ${ultimo ? `<a class="btn" href="#/r/${encodeURIComponent(diag.id)}/resultados">Ver resultados ›</a>` : `<a class="btn" href="#/r/${encodeURIComponent(diag.id)}/visita/${i + 1}">Próxima ›</a>`}</div>`;
+}
+
+// ---------------- Resultados ----------------
+function radarSVG() {
+  const D = R.dimensoes; const cx = 210, cy = 180, raio = 118;
+  const pt = (i, v) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / D.length; return [cx + Math.cos(a) * raio * v / 3, cy + Math.sin(a) * raio * v / 3]; };
+  let s = `<svg viewBox="0 0 420 360" role="img" aria-label="Gráfico radar da maturidade por área">`;
+  [1, 2, 3].forEach((l) => (s += `<polygon points="${D.map((_, i) => pt(i, l).join(',')).join(' ')}" fill="none" stroke="#E3EAF4"/>`));
+  D.forEach((d, i) => {
+    const [x, y] = pt(i, 3.55); const [ex, ey] = pt(i, 3);
+    s += `<line x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}" stroke="#E3EAF4"/><text x="${x}" y="${y}" font-size="12.5" font-weight="700" text-anchor="middle" dominant-baseline="middle" fill="#081326">${DIM[d.codigo].curto}</text>`;
+  });
+  const val = (d) => (d.media === null ? 0 : d.media);
+  s += `<polygon points="${D.map((d, i) => pt(i, val(d)).join(',')).join(' ')}" fill="rgba(44,90,160,.18)" stroke="#2C5AA0" stroke-width="2.5"/>`;
+  D.forEach((d, i) => {
+    const [x, y] = pt(i, val(d));
+    const prat = R.praticas.filter((p) => p.dimensao === d.codigo).map((p) => `${p.id} ${esc(p.nome)}: <b>${p.nota ?? '—'}</b>`).join('<br>');
+    const tip = `<b>${DIM[d.codigo].simples} · ${d.media === null ? 'sem nota' : fmt(d.media)}</b><br>${prat}`;
+    s += `<circle cx="${x}" cy="${y}" r="5" fill="#2C5AA0"/><circle cx="${x}" cy="${y}" r="11" fill="transparent" role="img" data-tip="${esc(tip)}" tabindex="0" aria-label="${esc(DIM[d.codigo].simples)}: ${d.media === null ? 'sem nota' : fmt(d.media)}"/>`;
+  });
+  return s + '</svg>';
+}
+
+function telaResultados() {
+  const href = (e) => `#/r/${encodeURIComponent(diag.id)}/${e}`;
+  if (!R.praticas.some((p) => temNota(diag.respostas[p.id]))) {
+    return `<h1 style="margin-bottom:1rem">Resultados</h1><div class="card vazio-txt">Os resultados aparecem quando a visita começar. <a href="${href('visita')}">Ir para a visita</a></div>`;
+  }
+  const m = R.maturidadeGlobal ?? 0; const fx = faixaDe(m); const iFx = FAIXAS.indexOf(fx); const prox = FAIXAS[iFx + 1];
+  const tipMat = `<b>${fx.rot}</b>: de ${fmt(fx.de)} a ${fmt(fx.ate - 0.01)}.${prox ? `<br>Faltam ${fmt(prox.de - m)} para "${prox.rot}".` : ''}`;
+  const naoAval = R.praticas.filter((p) => p.nota === 'N/A');
+  const semResp = R.praticas.filter((p) => !temNota(diag.respostas[p.id]));
+  const tipCob = [naoAval.length ? `<b>N/A:</b><br>${naoAval.map((p) => `${p.id} ${esc(p.nome)}`).join('<br>')}` : 'Nenhuma prática marcada como N/A.', semResp.length ? `<b>${semResp.length} ainda sem resposta</b>` : ''].filter(Boolean).join('<br>');
+  const criticas = R.praticas.filter((p) => p.critica);
+  const alertas = criticas.filter((p) => p.alertaCritico);
+  const lac = R.praticas.filter((p) => p.ehLacuna);
+  const porClasse = CLASSES.map((c) => ({ ...c, n: lac.filter((p) => p.classificacao === c.rot).length }));
+  const semImp = lac.filter((p) => p.impacto === null).length;
+  const tipLac = lac.length ? lac.slice().sort((a, b) => (b.prioridade ?? -1) - (a.prioridade ?? -1)).map((p) => `${p.id} ${esc(p.nome)}: ${p.prioridade === null ? 'sem peso' : 'índice ' + fmt(p.prioridade, 1)}`).join('<br>') : 'Nenhuma lacuna.';
+  const top = R.lacunas.filter((p) => p.prioridade !== null).slice(0, 5);
+  const imp = lac.slice().sort((a, b) => a.nota - b.nota || a.id.localeCompare(b.id));
+  return `<h1 style="margin-bottom:1rem">Resultados</h1>
+  <div class="gres">
+    <section class="card"><h2>Maturidade global ${info('Média das 8 áreas, de 0 a 3. As práticas marcadas N/A não entram na conta.')}</h2>
+      <b style="font-size:1.05rem">${fx.rot}</b>
+      <div class="blocos" data-tip="${esc(tipMat)}" tabindex="0" aria-label="Maturidade ${fmt(m)} de 3, faixa ${fx.rot}">${FAIXAS.map((f, k) => `<i style="${k === iFx ? `background:${f.cor}` : ''}"></i>`).join('')}<span class="pino" style="left:${(m / 3) * 100}%">${fmt(m)}</span></div>
+      <div class="escala" aria-hidden="true"><span>0</span><span>3</span></div></section>
+    <section class="card"><h2>Cobertura ${info('Quantas das 24 práticas receberam nota (N/A não conta). O método recomenda pelo menos 80% (20 de 24) para tirar conclusões gerais.')}</h2>
+      <div class="anel" data-tip="${esc(tipCob)}" tabindex="0"><svg width="56" height="56" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" fill="none" stroke="#E3EAF4" stroke-width="5"/><circle cx="18" cy="18" r="15" fill="none" stroke="${R.cobertura >= 80 ? VERDE : LAR}" stroke-width="5" stroke-dasharray="${(R.cobertura / 100) * 94.25} 94.25" transform="rotate(-90 18 18)"/></svg><b>${R.praticasAvaliadas} de 24</b></div></section>
+    <section class="card"><h2>Críticas com nota 0 ou 1 ${info('As 12 práticas críticas pesam 25% a mais na prioridade. Aqui aparecem as que tiveram nota 0 ou 1.')}</h2>
+      <b>${alertas.length} de ${criticas.length}</b>
+      <div class="dots12">${criticas.map((p) => `<i role="img" data-tip="${esc(`${p.id} ${p.nome}: nota ${p.nota ?? '—'}`)}" tabindex="0" style="${p.alertaCritico ? `background:${VERM}` : ''}" aria-label="${esc(p.nome)}: nota ${p.nota ?? 'sem nota'}"></i>`).join('')}</div></section>
+    <section class="card"><h2>Lacunas priorizadas ${info('Lacuna é toda prática com nota menor que 3. As cores mostram a classe de prioridade de cada uma.')}</h2>
+      <b>${lac.length} no plano</b>
+      <div class="empil" data-tip="${esc(tipLac)}" tabindex="0">${porClasse.map((c) => (c.n ? `<i style="flex:${c.n};background:${c.cor}"></i>` : '')).join('')}${semImp ? `<i style="flex:${semImp};background:${NEUTRO}"></i>` : ''}</div>
+      <div class="leg">${porClasse.map((c) => `<span><span class="dot ${c.dot}" aria-hidden="true"></span>${c.rot}: ${c.n}</span>`).join('')}${semImp ? `<span><span class="dot d-cinza" aria-hidden="true"></span>Sem peso: ${semImp}</span>` : ''}</div></section>
+  </div>
+  <div class="g-rd">
+    <section class="card radar"><h2>Maturidade por dimensão ${info('Média de cada área (0 a 3). Passe o mouse ou toque nos pontos para ver as notas das 3 práticas.')}</h2>${radarSVG()}</section>
+    <section class="card"><h2>Prioridades ${info('Índice = (3 − nota) × peso × 1,25 se a prática for crítica. Até 2,5 Baixa · até 5 Média · até 7,5 Alta · acima Muito alta.')}</h2>
+      ${top.length ? `<ol class="prio">${top.map((p, k) => `<li><span class="n" aria-hidden="true">${k + 1}</span><div><b>${esc(p.nome)}</b><div class="ix">índice ${fmt(p.prioridade, 1)} · ${p.projeto}</div></div><span class="cl"><span class="dot ${DOT_CLASSE[p.classificacao]}" aria-hidden="true"></span>${p.classificacao}</span></li>`).join('')}</ol>`
+        : `<p class="sub">${lac.length ? 'Marque o peso das lacunas logo abaixo para calcular as prioridades.' : 'Nenhuma lacuna: todas as práticas avaliadas estão com nota 3.'}</p>`}</section>
+  </div>
+  ${imp.length ? `<section class="card" style="margin-bottom:1rem"><h2>Quanto cada lacuna pesa no restaurante ${info('É o "impacto" do método: o quanto essa falha atrapalha este restaurante. Baixo = 1, Médio = 2, Alto = 3.')}</h2>
+    <p class="sub">Preencha depois da visita. Sem isso, a prioridade não é calculada.</p>
+    <ul class="prio imp">${imp.map((p) => `<li><span><b>${esc(p.nome)}</b> <span class="sub">· nota ${p.nota}</span></span><span class="seg" role="group" aria-label="Peso de ${esc(p.nome)}">${IMPACTO.map(([v, t]) => `<button type="button" data-imp="${p.id}" data-v="${v}" aria-pressed="${p.impacto === v}">${t}</button>`).join('')}</span></li>`).join('')}</ul></section>` : ''}
+  <details class="card"><summary>Como ler estes resultados</summary><dl>
+    <dt>Maturidade global</dt><dd>Média das 8 áreas, numa escala de 0 a 3. Cada área é a média das suas 3 práticas.</dd>
+    <dt>Faixas</dt><dd>Abaixo de 0,75: Muito incipiente · até 1,5: Predominantemente informal · até 2,25: Em estruturação · acima: Gerenciada.</dd>
+    <dt>Cobertura</dt><dd>Práticas com nota (N/A não conta). Com menos de 80% o diagnóstico vale só para as áreas vistas.</dd>
+    <dt>Práticas críticas</dt><dd>12 práticas que sustentam o restaurante (segurança do alimento, custos, estoque…). Pesam 1,25 na prioridade. Nota 0 ou 1 numa delas é um alerta.</dd>
+    <dt>Lacuna</dt><dd>Toda prática com nota 0, 1 ou 2.</dd>
+    <dt>Peso (impacto)</dt><dd>O quanto a lacuna atrapalha este restaurante: Baixo (1), Médio (2) ou Alto (3). Quem visitou decide.</dd>
+    <dt>Prioridade</dt><dd>(3 − nota) × peso × 1,25 se crítica. Até 2,5 Baixa · até 5 Média · até 7,5 Alta · acima de 7,5 Muito alta.</dd>
+  </dl></details>
+  <div class="rodape-acao"><a class="btn" href="${href('relatorio')}">Ir para o relatório ›</a></div>`;
+}
+
+// ---------------- Relatório ----------------
+function projetosPadrao() {
+  const base = R.lacunas.slice(0, 3).map((p) => p.projeto);
+  return [...new Set(base)];
+}
+function projetosPlano() { return diag.plano.projetos ?? projetosPadrao(); }
+function lacunasPlano() {
+  const pj = projetosPlano();
+  return R.lacunas.filter((p) => pj.includes(p.projeto)).sort((a, b) => (b.prioridade ?? -1) - (a.prioridade ?? -1) || a.nota - b.nota);
+}
+
+function telaRelatorio(r) {
+  const sub = ['plano', 'recado', 'revisar'].includes(r.sub) ? r.sub : 'plano';
+  const tab = (k, t) => `<button role="tab" aria-selected="${k === sub}" data-tab="${k}">${t}</button>`;
+  const corpo = { plano: abaPlano, recado: abaRecado, revisar: abaRevisar }[sub]();
+  return `<h1>Relatório</h1><div class="tabs" role="tablist">${tab('plano', '1. Plano de ação')}${tab('recado', '2. Recado')}${tab('revisar', '3. Revisar e baixar')}</div><div role="tabpanel">${corpo}</div>`;
+}
+
+function abaPlano() {
+  const comLacuna = CFG.projetos.filter((pj) => R.lacunas.some((p) => p.projeto === pj.id));
+  const sel = projetosPlano();
+  const acoes = diag.plano.acoes;
+  return `<div class="banner-ia"><div style="flex:1"><b>✦ Minuta do plano com IA</b><p>Escreve as ações a partir das 3 maiores lacunas dos projetos marcados. Você revisa e edita antes de ir pro PDF.</p></div><button class="btn ia" data-acao="ia">Gerar minuta</button></div>
+  <div id="iaMsg"></div>
+  <section class="card" style="margin-bottom:1rem"><h2>Projetos no plano</h2>
+    ${comLacuna.length ? `<div class="projs">${comLacuna.map((pj) => `<label class="chk"><input type="checkbox" data-proj="${pj.id}" ${sel.includes(pj.id) ? 'checked' : ''}><span class="box" aria-hidden="true"></span>${pj.id} · ${esc(pj.nome)}</label>`).join('')}</div>` : '<p class="sub">Sem lacunas ainda.</p>'}</section>
+  <section class="card"><h2>Ações</h2>
+    <div class="acoes-l">
+      <div class="acao-cab" aria-hidden="true"><span>O que fazer</span><span>Prazo</span><span>Como medir</span><span></span><span></span></div>
+      ${acoes.length ? acoes.map((a, i) => `<div class="acao-l">
+        <label><span class="rot-m">O que fazer</span><textarea class="inp" rows="2" data-acao-i="${i}" data-k="oque">${esc(a.oque)}</textarea></label>
+        <label><span class="rot-m">Prazo</span><select class="inp" data-acao-i="${i}" data-k="prazo">${PRAZOS.map((p) => `<option ${a.prazo === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+        <label><span class="rot-m">Como medir</span><textarea class="inp" rows="2" data-acao-i="${i}" data-k="medir">${esc(a.medir)}</textarea></label>
+        <span>${a.ia ? `<button type="button" class="tag-ia ${a.revisada ? 'ok' : ''}" data-revisar="${i}" aria-pressed="${!!a.revisada}" title="Clique quando tiver revisado">${a.revisada ? 'IA · revisada' : 'IA · revisar'}</button>` : ''}</span>
+        <button type="button" class="remover" data-remover="${i}" aria-label="Remover ação ${i + 1}">×</button></div>`).join('') : '<p class="sub" style="padding:.6rem 0">Nenhuma ação ainda. Gere a minuta com a IA ou adicione à mão.</p>'}
+    </div>
+    <button class="btn cont peq" style="margin-top:.8rem" data-acao="addAcao">+ Adicionar ação</button></section>`;
+}
+
+const INICIOS = () => [`Foi um prazer conhecer o ${diag.ficha.nome || 'restaurante'}. `, 'O que mais chamou atenção foi ', 'Sugerimos começar por '];
+function abaRecado() {
+  const t = diag.recado || '';
+  return `<div class="rec-g"><section class="card"><h2><label for="txtRecado">Recado para o dono</label></h2>
+    <div class="inicios" aria-label="Começos de frase">${INICIOS().map((s, i) => `<button type="button" data-inicio="${i}">${esc(s.trim())}…</button>`).join('')}</div>
+    <textarea class="inp" id="txtRecado" maxlength="600" style="min-height:170px" data-recado>${esc(t)}</textarea>
+    <div class="sub" style="text-align:right" id="contRecado" aria-live="polite">${t.length} de 600</div>
+    <p style="margin-top:.6rem;font-size:.9rem"><b>Assinatura:</b> ${esc(diag.ficha.equipe || 'quem visitou')} · ${ORIENTADOR}</p></section>
+    <section class="card"><h2>Como aparece no PDF</h2><div class="folha" id="previaRecado">${previaRecado()}</div></section></div>`;
+}
+function previaRecado() {
+  return `<b style="color:var(--navy)">Um recado da equipe</b><p style="margin-top:.4rem;white-space:pre-wrap">${esc(diag.recado || '…')}</p><p style="margin:0">— ${esc(diag.ficha.equipe || '')}<br>— ${ORIENTADOR}</p>`;
+}
+
+function verificacoes() {
+  const h = (e, s) => `#/r/${encodeURIComponent(diag.id)}/${e}${s !== undefined ? '/' + s : ''}`;
+  const semEv = R.praticas.filter((p) => p.semEvidencia);
+  const semImp = R.praticas.filter((p) => p.ehLacuna && p.impacto === null);
+  const iaPend = diag.plano.acoes.filter((a) => a.ia && !a.revisada).length;
+  return [
+    [R.cobertura >= 80, `Cobertura de ${R.cobertura}% (mínimo 80%)`, R.cobertura >= 80 ? '' : h('visita')],
+    [!!diag.autoavaliacao, diag.autoavaliacao ? 'Autoavaliação do dono recebida' : 'Autoavaliação do dono ainda não chegou', diag.autoavaliacao ? '' : h('ficha')],
+    [semImp.length === 0, semImp.length ? `${semImp.length} lacuna(s) sem peso marcado` : 'Todas as lacunas com peso', semImp.length ? h('resultados') : ''],
+    [diag.plano.acoes.length > 0, diag.plano.acoes.length ? `${diag.plano.acoes.length} ação(ões) no plano` : 'Nenhuma ação no plano', diag.plano.acoes.length ? '' : h('relatorio', 'plano')],
+    [iaPend === 0, iaPend ? `${iaPend} ação(ões) da IA ainda não revisada(s)` : 'Ações da IA revisadas', iaPend ? h('relatorio', 'plano') : ''],
+    [semEv.length === 0, semEv.length ? `${semEv.length} prática(s) sem evidência marcada` : 'Todas as notas com evidência', semEv.length ? h('visita', CFG.praticas.findIndex((p) => p.id === semEv[0].id)) : ''],
+    [!!String(diag.recado || '').trim(), diag.recado ? 'Recado escrito' : 'Recado ainda vazio', diag.recado ? '' : h('relatorio', 'recado')]
+  ];
+}
+
+function abaRevisar() {
+  return `<div class="rec-g"><section class="card"><h2>Antes de baixar</h2><ul class="checks">
+    ${verificacoes().map(([ok, t, link]) => `<li><span class="${ok ? 'ok' : 'av2'}" aria-hidden="true">${ok ? '✓' : '!'}</span><span>${t}</span>${link ? `<a style="margin-left:auto" href="${link}">corrigir</a>` : ''}</li>`).join('')}
+  </ul><p class="sub" style="margin-top:.8rem">Os avisos não impedem de baixar.</p></section>
+  <section class="card"><h2>PDF · 3 páginas</h2><div class="miniat" id="miniat"><div class="pg"></div><div class="pg"></div><div class="pg"></div></div>
+    <div style="display:flex;gap:.6rem;margin-top:1rem;flex-wrap:wrap"><button class="btn cont" data-acao="telaCheia">Abrir em tela cheia</button><button class="btn" data-acao="pdf" id="btnPDF">Baixar PDF</button></div></section></div>`;
+}
+
+function desenharMiniaturas() {
+  const caixas = $$('#miniat .pg'); if (!caixas.length) return;
+  const pags = paginasPDF();
+  caixas.forEach((c, i) => {
+    c.innerHTML = pags[i];
+    const pg = c.firstElementChild; const s = c.clientWidth / 794;
+    pg.style.transform = `scale(${s})`;
+  });
+}
+
+// ---------------- PDF (3 páginas A4) ----------------
+function barraNivel(m, fx) {
+  const iFx = FAIXAS.indexOf(fx);
+  return `<div style="position:relative;margin:38px 0 6px;display:flex;gap:5px">${FAIXAS.map((f, k) => `<div style="flex:1"><div style="height:16px;border-radius:5px;background:${k === iFx ? f.cor : '#E3EAF4'}"></div><div style="font-size:10.5px;color:#1E3F73;margin-top:6px;text-align:center">${f.rot}</div></div>`).join('')}
+    <div style="position:absolute;left:${(m / 3) * 100}%;top:-30px;transform:translateX(-50%);text-align:center;font-weight:700;font-size:13px;color:#081326">${fmt(m)}<div style="width:2px;height:22px;background:#081326;margin:2px auto 0"></div></div></div>`;
+}
+function rodape(n) { return `<div class="rod"><span>PRODLab · Laboratório de Produção · FCTE/UnB</span><span>${n} de 3</span></div>`; }
+
+function paginasPDF() {
+  const f = diag.ficha; const m = R.maturidadeGlobal ?? 0; const fx = faixaDe(m);
+  const band = (mini, tit) => `<div class="band"><div class="mini">${mini}</div><h1>${esc(tit)}</h1><div style="color:#BFD3F2;font-size:13px">${esc(f.nome || 'Restaurante')} · visita em ${dataLonga(f.dataVisita)}</div></div>`;
+  const areas = R.dimensoes.filter((d) => d.media !== null).sort((a, b) => b.media - a.media);
+  const fortes = R.praticas.filter((p) => typeof p.nota === 'number' && p.nota >= 2).sort((a, b) => b.nota - a.nota).slice(0, 3);
+  const atencao = R.lacunas.slice().sort((a, b) => (b.prioridade ?? -1) - (a.prioridade ?? -1) || a.nota - b.nota).slice(0, 3);
+  const p1 = `<div class="pdfpg">${band('Diagnóstico de gestão', 'Como está a gestão hoje')}<div class="corpo">
+    <div style="font-size:13px;color:#1E3F73">Nível de gestão</div><div class="nivel">${fx.rot} · ${fmt(m)} de 3</div>${barraNivel(m, fx)}
+    <h2>Como está cada área</h2>
+    ${areas.map((d) => `<div class="area"><span>${DIM[d.codigo].simples}</span><span class="trilho"><i style="width:${(d.media / 3) * 100}%;background:${faixaDe(d.media).cor}"></i></span><b style="text-align:right">${fmt(d.media, 1)}</b></div>`).join('')}
+    <div class="duas" style="margin-top:26px">
+      <div class="caixa forte"><b>Pontos fortes</b>${fortes.length ? `<ul>${fortes.map((p) => `<li>${esc(p.nome)}</li>`).join('')}</ul>` : `<span>${areas[0] ? 'A área mais organizada é ' + DIM[areas[0].codigo].simples + '.' : '—'}</span>`}</div>
+      <div class="caixa atencao"><b>Pontos de atenção</b>${atencao.length ? `<ul>${atencao.map((p) => `<li>${esc(p.nome)}</li>`).join('')}</ul>` : '<span>Nenhum ponto crítico encontrado.</span>'}</div>
+    </div></div>${rodape(1)}</div>`;
+  const comeco = lacunasPlano().slice(0, 3);
+  const motivo = (p) => { const o = String(p.observacao || '').trim(); return o ? o.split(/(?<=[.!?])\s/)[0] : PRAT[p.id].rubricas[String(p.nota)]; };
+  const acoes = diag.plano.acoes.filter((a) => String(a.oque || '').trim());
+  const p2 = `<div class="pdfpg quebra">${band('Plano de ação', 'O que fazer agora')}<div class="corpo">
+    <h2 style="margin-top:4px">Por onde começar</h2>
+    ${comeco.length ? comeco.map((p, i) => `<div class="comeco"><span class="n">${i + 1}</span><div><b>${esc(p.nome)}</b><div style="color:#1E3F73">${esc(motivo(p))}</div></div></div>`).join('') : '<p>Nenhuma lacuna nos projetos escolhidos.</p>'}
+    <h2>Ações</h2>
+    ${acoes.length ? `<table><thead><tr><th style="width:46%">Ação</th><th style="width:16%">Prazo</th><th>Como saber se deu certo</th></tr></thead><tbody>${acoes.map((a) => `<tr><td>${esc(a.oque)}</td><td>${esc(a.prazo)}</td><td>${esc(a.medir)}</td></tr>`).join('')}</tbody></table>` : '<p>As ações serão combinadas com a equipe.</p>'}
+    <p style="font-size:11.5px;color:#1E3F73;margin-top:14px">Ações revisadas pela equipe da UnB.</p></div>${rodape(2)}</div>`;
+  const p3 = `<div class="pdfpg quebra">${band('Um recado da equipe', 'Obrigada por nos receber')}<div class="corpo">
+    <div class="recado">${esc(diag.recado || '')}</div>
+    <div class="assin"><div><b>${esc(f.equipe || '')}</b><br>Equipe PRODLab · UnB</div><div><b>${ORIENTADOR}</b><br>Orientador · FCTE/UnB</div></div>
+    <h2>Próximos passos</h2>
+    <div class="passo"><span class="comeco" style="margin:0"><span class="n">1</span></span><div>Escolha uma ação da página 2 para começar esta semana.</div></div>
+    <div class="passo"><span class="comeco" style="margin:0"><span class="n">2</span></span><div>Daqui a 3 meses, responda de novo o questionário pelo mesmo link e veja o que mudou.</div></div>
+    <div class="passo"><span class="comeco" style="margin:0"><span class="n">3</span></span><div>Fale com a equipe se tiver dúvidas ou quiser ajuda para colocar as ações em prática.</div></div>
+    <div class="nota-met"><b>Como este diagnóstico foi feito.</b> A equipe avaliou 24 práticas de gestão em 8 áreas, com base no modelo MM-Rest, combinando o que viu no restaurante, a conversa com o responsável, documentos e sistemas. Cada prática recebe uma nota de 0 a 3. O resultado mostra o momento da visita; não é fiscalização nem auditoria.</div>
+  </div>${rodape(3)}</div>`;
+  return [p1, p2, p3];
+}
+
+function telaCheia() {
+  const pags = paginasPDF();
+  const larg = Math.min(794, window.innerWidth - 32); const s = larg / 794;
+  abrirDialogo(`<div class="dc">${pags.map((p) => `<div style="width:${larg}px;height:${1122 * s}px;flex:0 0 auto;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,.3)"><div style="transform:scale(${s});transform-origin:0 0">${p}</div></div>`).join('')}</div>
+    <div class="df" style="background:#fff"><h1 id="dlgTit" class="sr">Prévia do PDF</h1><button class="btn cont" data-fechar>Fechar</button><button class="btn" data-acao="pdf">Baixar PDF</button></div>`, 'cheia');
+}
+
+function nomeArquivo() {
+  return 'diagnostico_' + (diag.ficha.nome || 'restaurante').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase() + '.pdf';
+}
+
+async function baixarPDF() {
+  const alvo = $('#pdfRender');
+  alvo.innerHTML = `<div class="pdfdoc" style="width:794px;background:#fff">${paginasPDF().join('')}</div>`;
+  const btns = $$('[data-acao="pdf"]'); btns.forEach((b) => { b.disabled = true; b.textContent = 'Gerando PDF…'; });
+  try {
+    if (!window.html2pdf) throw new Error('biblioteca de PDF não carregou');
+    const y = window.scrollY; window.scrollTo(0, 0);
+    await new Promise((ok, falha) => window.html2pdf().set({
+      margin: 0, filename: nomeArquivo(), image: { type: 'jpeg', quality: 0.95 },
+      html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0 },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      pagebreak: { mode: ['legacy'] }
+    }).from(alvo.firstElementChild).save().then(ok, falha)).finally(() => window.scrollTo(0, y));
+    diag.pdfBaixado = new Date().toISOString(); alterado();
+  } catch (e) { toast('Erro ao gerar o PDF: ' + e.message, 6000); }
+  finally { alvo.innerHTML = ''; btns.forEach((b) => { b.disabled = false; b.textContent = 'Baixar PDF'; }); }
+}
+
+// ---------------- IA online (Supabase Edge Function "gerar-minuta") ----------------
+function msgIA(html, erro = false) { const el = $('#iaMsg'); if (el) el.innerHTML = html ? `<div class="ia-msg ${erro ? 'erro' : ''}" role="status">${html}</div>` : ''; }
+
+async function gerarMinuta() {
+  const alvo = lacunasPlano().slice(0, 3);
+  if (!alvo.length) return msgIA('Marque pelo menos um projeto com lacunas.', true);
+  if (!st.supa || !st.sessao) return msgIA('A IA precisa do banco conectado (entre com seu e-mail).', true);
+  const btn = $('[data-acao="ia"]'); if (btn) { btn.disabled = true; btn.textContent = 'Escrevendo…'; }
+  msgIA('Escrevendo a minuta… leva uns segundos.');
+  // Não enviamos nome do restaurante nem de pessoas.
+  const praticas = alvo.map((p) => ({
+    id: p.id, nome: p.nome, area: DIM[p.dimensao].simples, nota: p.nota, impacto: p.impacto, critica: p.critica,
+    situacaoAtual: PRAT[p.id].rubricas[String(p.nota)], proximoNivel: PRAT[p.id].rubricas[String(Math.min(3, p.nota + 1))],
+    observado: String(p.observacao || '').slice(0, 600), acaoReferencia: PRAT[p.id].acaoSugerida
+  }));
+  try {
+    const { data, error } = await st.supa.functions.invoke('gerar-minuta', { body: { praticas, prazos: PRAZOS } });
+    if (error) {
+      let det = ''; try { det = (await error.context?.json?.())?.erro || ''; } catch { /* sem corpo */ }
+      throw new Error(det || error.message);
+    }
+    const novas = (data?.acoes || []).filter((a) => a && a.oque).map((a) => ({ oque: String(a.oque), prazo: PRAZOS.includes(a.prazo) ? a.prazo : PRAZOS[0], medir: String(a.medir || ''), pratica: a.pratica || '', ia: true, revisada: false }));
+    if (!novas.length) throw new Error('a IA não devolveu ações');
+    diag.plano.acoes = [...diag.plano.acoes.filter((a) => !a.ia), ...novas];
+    alterado(); render(); msgIA(`Pronto: ${novas.length} ações escritas. Revise cada uma e clique na etiqueta “IA · revisar” quando estiver ok.`);
+  } catch (e) {
+    msgIA(`Não consegui usar a IA agora (${esc(e.message)}). <button class="link" data-acao="referencia">Usar as ações de referência do método</button>`, true);
+    if (btn) { btn.disabled = false; btn.textContent = 'Gerar minuta'; }
+  }
+}
+
+function acoesReferencia() {
+  const novas = lacunasPlano().slice(0, 3).map((p) => ({ oque: PRAT[p.id].acaoSugerida, prazo: PRAZOS[0], medir: '', pratica: p.id, ia: false }));
+  diag.plano.acoes = [...diag.plano.acoes, ...novas]; alterado(); render();
+}
+
+// ---------------- Tooltip ----------------
+function mostrarTip(el) {
+  const t = $('#tip'); t.innerHTML = el.dataset.tip; t.hidden = false;
+  const r = el.getBoundingClientRect(); const w = t.offsetWidth, h = t.offsetHeight;
+  let x = r.left + r.width / 2 - w / 2; x = Math.max(8, Math.min(x, window.innerWidth - w - 8));
+  let y = r.bottom + 8; if (y + h > window.innerHeight - 8) y = r.top - h - 8;
+  t.style.left = x + 'px'; t.style.top = Math.max(8, y) + 'px'; if (mostrarTip.alvo !== el) mostrarTip.t = Date.now(); mostrarTip.alvo = el;
+}
+function esconderTip() { const t = $('#tip'); if (t) t.hidden = true; mostrarTip.alvo = null; }
+
 // ---------------- Eventos ----------------
+function fecharMenus(exceto) {
+  [['#menuPerfil', '[data-acao="perfil"]'], ['#menuMob', '[data-acao="menu"]']].forEach(([m, b]) => {
+    if (m === exceto) return; const el = $(m); if (el) el.hidden = true; const bt = $(b); if (bt) bt.setAttribute('aria-expanded', 'false');
+  });
+}
+
 function ligarEventos() {
   document.addEventListener('click', async (e) => {
-    const t = e.target.closest('button, [data-ir]');
+    const alvo = e.target;
+    // tooltip por toque
+    const tipEl = alvo.closest('[data-tip]');
+    if (tipEl && e.pointerType === 'touch') { if (mostrarTip.alvo === tipEl && Date.now() - (mostrarTip.t || 0) > 600) esconderTip(); else mostrarTip(tipEl); e.preventDefault(); return; }
+    if (tipEl && tipEl.classList.contains('i')) { mostrarTip(tipEl); return; }
+    if (!tipEl) esconderTip();
+    if (!alvo.closest('#menuPerfil, #menuMob nav, [data-acao="perfil"], [data-acao="menu"]')) fecharMenus();
+    if (alvo.closest('[data-fecha]')) fecharMenus();
+    if (alvo.closest('[data-fechar]')) { $('#dlg')?.close(); return; }
+    const t = alvo.closest('[data-acao], [data-ir], [data-filtro], [data-iv], [data-imp], [data-tab], [data-revisar], [data-remover], [data-inicio]');
     if (!t) return;
-    if (t.classList.contains('aba')) return mostrarAba(t.dataset.aba);
-    if (t.dataset.ir) return mostrarAba(t.dataset.ir);
-    if (t.id === 'btnNovo') { abrir(S.novoDiagnostico()); mostrarAba('ficha'); return toast('Novo diagnóstico criado'); }
-    if (t.id === 'btnAbrirTodas') { const ds = $$('#aba-coleta details[data-card]'); const abrirTodas = ds.some((d) => !d.open); ds.forEach((d) => (d.open = abrirTodas)); return; }
-    if (t.id === 'btnPrevia') return renderPrevia();
-    if (t.id === 'btnPDF') return baixarPDF();
-    if (t.id === 'btnImprimir') { renderPrevia(); return setTimeout(() => window.print(), 300); }
-    if (t.id === 'btnIA') return gerarIA();
-    if (t.id === 'btnExportar') return S.exportarJSON(diag);
-    if (t.id === 'btnExportarTodos') return exportarCSV();
-    if (t.dataset.abrir) { const d = S.listarLocais().find((x) => x.id === t.dataset.abrir); if (d) { abrir(d); mostrarAba('ficha'); } return; }
-    if (t.dataset.excluir) {
-      const d = S.listarLocais().find((x) => x.id === t.dataset.excluir);
-      if (!d || !confirm(`Excluir o diagnóstico "${d.ficha?.nome || 'Sem nome'}" deste navegador? (Exporte o JSON antes se quiser guardar.)`)) return;
-      S.excluirLocal(d.id);
-      if (d.id === diag.id) { const resto = S.listarLocais(); abrir(resto[0] || S.novoDiagnostico()); }
-      return renderArquivo();
-    }
-    if (t.id === 'btnSalvarNuvem') {
-      try { t.disabled = true; await S.salvarRemoto(supa, diag); S.salvarLocal(diag); atualizarSalvoEm(); toast('Salvo na nuvem'); listarNuvem(); } catch (err) { toast('Erro ao salvar: ' + err.message, 5000); } finally { t.disabled = false; }
+    const a = t.dataset.acao;
+    if (t.dataset.ir) return ir(t.dataset.ir);
+    if (t.dataset.filtro) { st.filtro = t.dataset.filtro; return render(); }
+    if (t.dataset.iv !== undefined) return ir(`r/${encodeURIComponent(diag.id)}/visita/${t.dataset.iv}`);
+    if (t.dataset.tab) return ir(`r/${encodeURIComponent(diag.id)}/relatorio/${t.dataset.tab}`);
+    if (t.dataset.imp) {
+      resp(t.dataset.imp).impacto = Number(t.dataset.v); alterado();
+      const y = window.scrollY; render(); window.scrollTo(0, y);
+      $(`[data-imp="${t.dataset.imp}"][data-v="${t.dataset.v}"]`)?.focus({ preventScroll: true });
       return;
     }
-    if (t.id === 'btnListarNuvem') return listarNuvem();
-    if (t.id === 'btnCopiarLink') { try { await navigator.clipboard.writeText(linkAutoavaliacao()); toast('Link copiado'); } catch { prompt('Copie o link:', linkAutoavaliacao()); } return; }
-    if (t.id === 'btnSair') { await supa.auth.signOut(); sessao = null; return renderArquivo(); }
-    if (t.dataset.abrirNuvem !== undefined) {
-      const linha = window._linhasNuvem?.[Number(t.dataset.abrirNuvem)]; if (!linha) return;
-      const refAuto = !linha.dados && S.refDaLinha(linha);
-      const alvo = refAuto && S.listarLocais().find((d) => d.id === refAuto);
-      if (alvo) {
-        const auto = S.deLinhaRemota(linha).autoavaliacao;
-        if (alvo.autoavaliacao && alvo.autoavaliacao.origemId !== linha.id && !confirm('Este restaurante já tem uma autoavaliação ligada. Trocar por esta?')) { abrir(alvo); return mostrarAba('coleta'); }
-        alvo.autoavaliacao = auto; S.salvarLocal(alvo); abrir(alvo); mostrarAba('coleta');
-        return toast('Autoavaliação ligada a ' + (alvo.ficha?.nome || 'este restaurante'));
-      }
-      const existente = S.listarLocais().find((d) => d.remoteId === linha.id);
-      if (existente && !confirm('Já existe uma cópia local deste registro. Substituir pela versão da nuvem?')) { abrir(existente); return mostrarAba('ficha'); }
-      const d = S.deLinhaRemota(linha); if (existente) d.id = existente.id;
-      abrir(d); mostrarAba('ficha'); return toast(d.autoavaliacao ? 'Autoavaliação aberta como novo diagnóstico' : 'Diagnóstico carregado da nuvem');
+    if (t.dataset.revisar !== undefined) { const x = diag.plano.acoes[Number(t.dataset.revisar)]; x.revisada = !x.revisada; alterado(); return render(); }
+    if (t.dataset.remover !== undefined) { diag.plano.acoes.splice(Number(t.dataset.remover), 1); alterado(); return render(); }
+    if (t.dataset.inicio !== undefined) {
+      const ta = $('#txtRecado'); const ini = INICIOS()[Number(t.dataset.inicio)];
+      ta.value = (ta.value && !/\s$/.test(ta.value) ? ta.value + ' ' : ta.value) + ini; ta.value = ta.value.slice(0, 600);
+      ta.dispatchEvent(new Event('input', { bubbles: true })); ta.focus(); return;
     }
+    if (a === 'novo') {
+      fecharMenus();
+      const d = S.novoDiagnostico(); d.ficha.equipe = st.nome; d.ficha.anonimizar = true; d.plano = { projetos: null, acoes: [] };
+      S.salvarLocal(d); return ir(`r/${encodeURIComponent(d.id)}/ficha`);
+    }
+    if (a === 'perfil') { const m = $('#menuPerfil'); fecharMenus('#menuPerfil'); m.hidden = !m.hidden; t.setAttribute('aria-expanded', String(!m.hidden)); return; }
+    if (a === 'menu') { const m = $('#menuMob'); fecharMenus('#menuMob'); m.hidden = !m.hidden; t.setAttribute('aria-expanded', String(!m.hidden)); t.textContent = m.hidden ? '☰' : '✕'; t.setAttribute('aria-label', m.hidden ? 'Abrir menu' : 'Fechar menu'); return; }
+    if (a === 'sair') { await st.supa?.auth.signOut(); st.sessao = null; location.hash = '#/restaurantes'; return render(); }
+    if (a === 'recolher') { localStorage.setItem(CHAVE_RECOLHIDO, localStorage.getItem(CHAVE_RECOLHIDO) === '1' ? '0' : '1'); return render(); }
+    if (a === 'copiarLink') {
+      diag.linkEnviado = diag.linkEnviado || new Date().toISOString(); alterado();
+      try { await navigator.clipboard.writeText(linkAuto()); toast('Link copiado'); } catch { prompt('Copie o link:', linkAuto()); }
+      return render();
+    }
+    if (a === 'enviouLink') { diag.linkEnviado = diag.linkEnviado || new Date().toISOString(); alterado(); setTimeout(render, 300); return; }
+    if (a === 'tirarFoto') { diag.ficha.foto = ''; alterado(); return render(); }
+    if (a === 'verAuto') return verAuto(t.dataset.i);
+    if (a === 'ligarAuto') return ligarAuto(t.dataset.i);
+    if (a === 'csv') return exportarCSV();
+    if (a === 'json') return baixar('prodlab_copia_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(locais(), null, 2), 'application/json');
+    if (a === 'addAcao') { diag.plano.acoes.push({ oque: '', prazo: PRAZOS[0], medir: '', ia: false }); alterado(); render(); $$('.acao-l textarea[data-k="oque"]').pop()?.focus(); return; }
+    if (a === 'ia') return gerarMinuta();
+    if (a === 'referencia') return acoesReferencia();
+    if (a === 'pdf') return baixarPDF();
+    if (a === 'telaCheia') return telaCheia();
   });
+
+  document.addEventListener('pointerdown', (e) => { st.toque = e.pointerType === 'touch'; }, true);
+  document.addEventListener('mouseover', (e) => { if (st.toque) return; const el = e.target.closest?.('[data-tip]'); if (el && mostrarTip.alvo !== el) mostrarTip(el); });
+  document.addEventListener('mouseout', (e) => { if (st.toque) return; const el = e.target.closest?.('[data-tip]'); if (el && !el.contains(e.relatedTarget)) esconderTip(); });
+  document.addEventListener('focusin', (e) => { if (e.target.matches?.('[data-tip]')) mostrarTip(e.target); });
+  document.addEventListener('focusout', (e) => { if (e.target.matches?.('[data-tip]')) esconderTip(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { esconderTip(); fecharMenus(); } });
+  window.addEventListener('scroll', () => { if (mostrarTip.alvo) esconderTip(); }, { passive: true });
 
   document.addEventListener('input', onEdicao);
   document.addEventListener('change', onEdicao);
+
   document.addEventListener('submit', async (e) => {
-    if (e.target.id !== 'fLogin') return;
-    e.preventDefault();
-    const btn = e.target.querySelector('button'); btn.disabled = true;
-    const { data, error } = await supa.auth.signInWithPassword({ email: $('#loginEmail').value.trim(), password: $('#loginSenha').value });
-    btn.disabled = false;
-    if (error) { $('#loginErro').textContent = /invalid/i.test(error.message) ? 'E-mail ou senha incorretos.' : 'Não foi possível entrar: ' + error.message; return; }
-    sessao = data.session; $('#statusNuvem').textContent = 'nuvem conectada'; renderArquivo(); toast('Conectada');
+    if (e.target.id === 'fLogin') {
+      e.preventDefault();
+      const btn = e.target.querySelector('button'); btn.disabled = true; $('#loginErro').textContent = '';
+      const { data, error } = await st.supa.auth.signInWithPassword({ email: $('#loginEmail').value.trim(), password: $('#loginSenha').value });
+      btn.disabled = false;
+      if (error) { $('#loginErro').textContent = /invalid/i.test(error.message) ? 'E-mail ou senha incorretos.' : 'Não foi possível entrar: ' + error.message; return; }
+      entrou(data.session); return;
+    }
+    if (e.target.id === 'fLigar' && e.submitter?.value === 'ok') {
+      const l = st.autos.find((x) => String(x.id) === e.target.dataset.linha); const idSel = $('#selLigar').value;
+      const d = diag && diag.id === idSel ? diag : locais().find((x) => x.id === idSel);
+      if (l && d) {
+        if (d.autoavaliacao && d.autoavaliacao.origemId !== l.id && !confirm('Este restaurante já tem uma autoavaliação. Trocar por esta?')) return;
+        d.autoavaliacao = S.deLinhaRemota(l).autoavaliacao; alterado(d); toast('Autoavaliação ligada a ' + (d.ficha.nome || 'restaurante')); setTimeout(render, 50);
+      }
+    }
   });
 
+  window.addEventListener('hashchange', render);
+  window.addEventListener('online', () => enviarPendentes());
+  window.addEventListener('offline', () => { st.erroSync = true; st.semRede = true; atualizarBanner(); });
+  let larguraAnt = window.innerWidth;
+  window.addEventListener('resize', () => { if (Math.abs(window.innerWidth - larguraAnt) > 40) { larguraAnt = window.innerWidth; if (lerRota().sub === 'revisar') desenharMiniaturas(); } });
 }
 
+let tMapa, tNome;
 function onEdicao(e) {
   const el = e.target;
-  // Ficha
-  if (el.dataset.ficha) { diag.ficha[el.dataset.ficha] = el.value; if (el.dataset.ficha === 'nome') atualizarSeletorDebounce(); if (el.dataset.ficha === 'nome' || el.dataset.ficha === 'regiao') atualizarQRDebounce(); return agendarSalvar(); }
-  if (el.dataset.fichaLista) { diag.ficha[el.dataset.fichaLista] = $$(`[data-ficha-lista="${el.dataset.fichaLista}"]:checked`).map((x) => x.value); return agendarSalvar(); }
-  if (el.dataset.fichaBool) { diag.ficha[el.dataset.fichaBool] = el.checked; return agendarSalvar(); }
-  // Coleta
-  if (el.dataset.id && el.dataset.campo) {
-    if (e.type === 'input' && (el.type === 'radio' || el.type === 'checkbox' || el.tagName === 'SELECT')) return; // trata no change
-    const r = resp(el.dataset.id); const c = el.dataset.campo;
-    if (c === 'evidencias') r.evidencias = $$(`[data-id="${el.dataset.id}"][data-campo="evidencias"]:checked`).map((x) => x.value);
-    else if (c === 'nota') r.nota = el.value === 'N/A' ? 'N/A' : Number(el.value);
-    else if (c === 'impacto') r.impacto = el.value ? Number(el.value) : null;
-    else r[c] = el.value;
-    recalcular(); atualizarPrioridadeCard(el.dataset.id); atualizarProgresso();
-    return agendarSalvar();
+  if (el.matches('[data-busca]')) { st.busca = el.value; if (e.type === 'input') { const pos = el.selectionStart; render(); const n = $('[data-busca]'); n.focus(); n.setSelectionRange(pos, pos); } return; }
+  if (el.matches('[data-nome-usuario]')) {
+    if (e.type !== 'change') return;
+    st.nome = el.value.trim(); localStorage.setItem('prodlab_nome_' + (st.sessao?.user?.email || ''), st.nome); return render();
   }
-  // Síntese
-  if (el.dataset.sint) {
-    const lista = diag.sintese[el.dataset.sint]; const i = Number(el.dataset.i);
-    lista[i] = { ...(lista[i] || {}), [el.dataset.k]: el.value };
-    if (e.type === 'change' && el.dataset.sint === 'melhorias' && el.dataset.k === 'codigo' && el.value) {
-      const p = resultado.praticas.find((x) => x.id === el.value);
-      const m = lista[i];
-      if (!m.acao) m.acao = p.acao;
-      if (!m.problema) m.problema = diag.sintese.problemas[p.id] ?? p.observacao;
-      if (!m.horizonte && p.horizonte) m.horizonte = p.horizonte;
-      agendarSalvar(); return renderRelatorio();
+  if (el.matches('[data-importar]') && e.type === 'change' && el.files?.[0]) return importar(el.files[0]);
+  if (!diag) return;
+  if (el.dataset.f) {
+    if (e.type === 'change' && el.dataset.f !== 'dataVisita') return;
+    diag.ficha[el.dataset.f] = el.value; alterado();
+    if (el.dataset.f === 'nome') {
+      clearTimeout(tNome);
+      tNome = setTimeout(() => {
+        desenharQR(); const nome = diag.ficha.nome || 'Sem nome';
+        $$('.lado .nome, .etapas-mob .l1 b').forEach((n) => (n.textContent = nome));
+        const mg = $('.migalha'); if (mg) mg.innerHTML = `<a href="#/restaurantes">Restaurantes</a> › ${esc(nome)}`;
+        if (!diag.ficha.foto) $$('.foto').forEach((f) => (f.innerHTML = fotoHTML(diag)));
+        const z = $('.btn.zap'); if (z) z.href = linkZap();
+      }, 400);
     }
-    if (e.type === 'change' && el.dataset.sint === 'pontosFortes' && el.dataset.k === 'codigo' && el.value) {
-      const p = resultado.praticas.find((x) => x.id === el.value); const pf = lista[i];
-      if (!pf.evidencia) pf.evidencia = [p.evidencias.join(' + '), p.observacao].filter(Boolean).join(': ');
-      agendarSalvar(); return renderRelatorio();
-    }
-    return agendarSalvar();
+    if (el.dataset.f === 'equipe') { const z = $('.btn.zap'); if (z) z.href = linkZap(); }
+    if (el.dataset.f === 'endereco') { clearTimeout(tMapa); tMapa = setTimeout(() => { $('#slotMapa').innerHTML = mapaHTML(diag.ficha.endereco); const b = $('.lado .bairro'); if (b) b.textContent = enderecoCurto(diag.ficha.endereco); }, 900); }
+    return;
   }
-  if (el.dataset.sintProblema) { diag.sintese.problemas[el.dataset.sintProblema] = el.value; return agendarSalvar(); }
-  if (el.hasAttribute('data-sint-conclusao')) { diag.sintese.conclusao = el.value; return agendarSalvar(); }
-  if (el.id === 'inpImportar' && e.type === 'change' && el.files?.[0]) {
-    el.files[0].text().then((txt) => {
-      try {
-        const d = S.importarJSON(txt);
-        if (S.listarLocais().some((x) => x.id === d.id) && !confirm('Já existe um diagnóstico com este identificador. Substituir?')) d.id = S.novoId();
-        abrir(d); mostrarAba('ficha'); toast('Diagnóstico importado');
-      } catch (err) { toast('Erro ao importar: ' + err.message, 5000); }
-    });
+  if (el.dataset.fb && e.type === 'change') { diag.ficha[el.dataset.fb] = el.checked; alterado(); return; }
+  if (el.matches('[data-foto]') && e.type === 'change' && el.files?.[0]) {
+    reduzirFoto(el.files[0]).then((url) => { diag.ficha.foto = url; alterado(); render(); }).catch(() => toast('Não consegui ler esta imagem.'));
+    return;
   }
-  if (el.id === 'chkIAnoPDF') renderPrevia();
+  if (el.dataset.nota && e.type === 'change') {
+    const x = resp(el.dataset.nota); x.nota = el.value === 'N/A' ? 'N/A' : Number(el.value);
+    alterado(); recalcular();
+    const i = CFG.praticas.findIndex((p) => p.id === el.dataset.nota);
+    const pts = $('.pontos'); if (pts) pts.innerHTML = pontosVisita(i);
+    return;
+  }
+  if (el.dataset.ev && e.type === 'change') { resp(el.dataset.ev).evidencias = $$(`[data-ev="${el.dataset.ev}"]:checked`).map((c) => c.value); alterado(); return; }
+  if (el.dataset.obs !== undefined && el.dataset.obs && e.type === 'input') { resp(el.dataset.obs).observacao = el.value; alterado(); return; }
+  if (el.dataset.proj && e.type === 'change') { diag.plano.projetos = $$('[data-proj]:checked').map((c) => c.dataset.proj); alterado(); return; }
+  if (el.dataset.acaoI !== undefined && (e.type === 'input' || el.tagName === 'SELECT')) {
+    const x = diag.plano.acoes[Number(el.dataset.acaoI)]; if (!x) return;
+    x[el.dataset.k] = el.value; alterado(); return;
+  }
+  if (el.matches('[data-recado]') && e.type === 'input') {
+    diag.recado = el.value.slice(0, 600); alterado();
+    $('#contRecado').textContent = `${diag.recado.length} de 600`; $('#previaRecado').innerHTML = previaRecado(); return;
+  }
 }
 
-let _tSel; function atualizarSeletorDebounce() { clearTimeout(_tSel); _tSel = setTimeout(() => { S.salvarLocal(diag); atualizarSeletor(); }, 600); }
-
 // ---------------- Início ----------------
-function iniciar() {
-  supa = S.criarClienteSupabase();
-  if (supa) {
-    $('#statusNuvem').textContent = 'nuvem configurada (entre em “Trocar restaurante” para conectar)';
-    supa.auth.getSession().then(({ data }) => { sessao = data?.session || null; if (sessao) $('#statusNuvem').textContent = 'nuvem conectada'; if (abaAtual === 'arquivo') renderArquivo(); });
-  }
-  // Migra coleta antiga do formulário público, se houver
-  const locais = S.listarLocais();
-  const ativo = locais.find((d) => d.id === S.idAtivo()) || locais[0];
+function nomeDe(sessao) {
+  const email = sessao?.user?.email || '';
+  const salvo = localStorage.getItem('prodlab_nome_' + email);
+  if (salvo) return salvo;
+  const meta = sessao?.user?.user_metadata?.nome || sessao?.user?.user_metadata?.name;
+  if (meta) return meta;
+  return email.split('@')[0].split(/[._-]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ');
+}
+
+function entrou(sessao) {
+  st.sessao = sessao; st.nome = nomeDe(sessao);
+  render(); sincronizar(true);
+}
+
+async function iniciar() {
+  st.supa = S.criarClienteSupabase();
   ligarEventos();
-  abrir(ativo || S.novoDiagnostico());
+  if (st.supa) {
+    const { data } = await st.supa.auth.getSession();
+    if (data?.session) entrou(data.session); else render();
+    st.supa.auth.onAuthStateChange((ev, s) => { if (ev === 'SIGNED_OUT') { st.sessao = null; render(); } else if (s) st.sessao = s; });
+    setInterval(() => { if (st.sessao) sincronizar(); }, 60000);
+  } else {
+    st.nome = localStorage.getItem('prodlab_nome_') || '';
+    render();
+  }
 }
 
 iniciar();

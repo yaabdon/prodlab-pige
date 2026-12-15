@@ -63,6 +63,13 @@ export function salvarLocal(diag) {
   gravar(CHAVE_ATIVO, diag.id);
 }
 
+/** Grava sem mexer na data de atualização (usado ao trazer cópias do banco). */
+export function gravarLocalBruto(diag) {
+  const lista = ler(CHAVE_LISTA, []).filter((d) => d.id !== diag.id);
+  lista.push(diag);
+  return gravar(CHAVE_LISTA, lista);
+}
+
 export function excluirLocal(id) {
   gravar(CHAVE_LISTA, ler(CHAVE_LISTA, []).filter((d) => d.id !== id));
 }

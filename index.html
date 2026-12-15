@@ -1,25 +1,102 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ProdLab • Diagnóstico de Restaurantes</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PRODLab · Laboratório de Produção · FCTE/UnB</title>
+  <meta name="description" content="PRODLab, Laboratório de Produção da FCTE/UnB: diagnóstico e melhoria da gestão de pequenos negócios, sem custo para o empreendedor." />
+  <style>
+    :root{ --navy:#081326; --azul:#1E3F73; --azul-m:#2C5AA0; --borda:#B9CCE8; --fundo:#F2F6FC; --txt:#0B1220; }
+    *{ box-sizing:border-box }
+    body{ margin:0; font-family:Arial,"Helvetica Neue",Helvetica,system-ui,sans-serif; color:var(--txt); background:var(--fundo); line-height:1.5 }
+    a{ color:var(--azul-m) }
+    :focus-visible{ outline:3px solid #F2B705; outline-offset:2px }
+    .pular{ position:absolute; left:-9999px } .pular:focus{ left:1rem; top:1rem; background:#fff; padding:.5rem 1rem; z-index:9 }
+    .nav{ background:var(--navy); display:flex; align-items:center; padding:0 2rem; height:68px; gap:2rem }
+    .nav svg{ height:30px; display:block }
+    .nav .dir{ margin-left:auto; display:flex; gap:1.8rem; align-items:center }
+    .nav a{ color:#DCE7F8; text-decoration:none; font-weight:700; font-size:.95rem }
+    .btn{ display:inline-flex; align-items:center; justify-content:center; border-radius:999px; padding:.55rem 1.15rem; font-weight:700; border:1.5px solid var(--azul); background:var(--azul); color:#fff; text-decoration:none; min-height:42px }
+    .btn.branco{ background:#fff; color:var(--navy)!important; border-color:#fff }
+    .btn.cont{ background:#fff; color:var(--azul)!important }
+    .hero{ background:var(--navy); position:relative; overflow:hidden; text-align:center; color:#fff }
+    .hero iframe{ display:block; width:100%; height:min(62vh,520px); border:0 }
+    .hero .estatico{ display:none; padding:4rem 1rem 1rem }
+    .hero .estatico svg{ width:min(520px,80vw) }
+    .hero p{ color:#BFD3F2; margin:0; padding:0 1rem 2.2rem; font-size:1.05rem }
+    @media (prefers-reduced-motion: reduce){ .hero iframe{ display:none } .hero .estatico{ display:block } }
+    .secao{ max-width:1000px; margin:0 auto; padding:3rem 1.5rem }
+    h1,h2{ color:var(--navy); line-height:1.2 }
+    h2{ font-size:1.6rem; margin:0 0 .6rem }
+    .lead{ font-size:1.15rem; max-width:640px; margin:0 }
+    .card{ background:#fff; border-radius:16px; box-shadow:0 1px 2px rgba(8,19,38,.06),0 4px 14px rgba(8,19,38,.06); padding:1.4rem 1.5rem; margin-top:1.5rem }
+    .proj{ display:grid; grid-template-columns:1fr auto; gap:1rem; align-items:center }
+    .cod{ font-size:.78rem; font-weight:700; letter-spacing:.02em; color:var(--azul); text-transform:uppercase }
+    .proj h3{ font-size:1.25rem; margin:.3rem 0 .2rem; color:var(--navy) }
+    .sub{ color:var(--azul); margin:0 }
+    details.mais[open]{ grid-column:1/-1 }
+    details.mais summary{ list-style:none; cursor:pointer; display:inline-flex }
+    details.mais summary::-webkit-details-marker{ display:none }
+    details.mais[open] summary{ display:none }
+    .passos{ display:grid; grid-template-columns:repeat(3,1fr); gap:1rem; margin:1rem 0 }
+    .passos div{ background:var(--fundo); border-radius:12px; padding:1rem }
+    .passos b{ display:block; color:var(--navy) }
+    .rod{ background:var(--navy); color:#BFD3F2; text-align:center; padding:1.6rem 1rem; font-size:.92rem }
+    .rod p{ margin:.2rem 0 }
+    @media (max-width:760px){
+      .nav{ padding:0 1rem; height:60px }
+      .nav .dir a:not(.btn){ display:none }
+      .hero iframe{ height:300px }
+      .proj{ grid-template-columns:1fr }
+      .proj > .btn, details.mais summary{ width:100% }
+      .passos{ grid-template-columns:1fr }
+    }
+  </style>
 </head>
-<body class="bg-gray-50 text-gray-800 font-sans">
-  <main class="max-w-2xl mx-auto p-6 md:p-12 space-y-6">
-    <div>
-      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800">ProdLab • UnB</span>
-      <h1 class="text-3xl font-black text-gray-900 mt-2">Diagnóstico de Gestão de Restaurantes</h1>
-      <p class="text-gray-600 mt-1">24 práticas → evidências → notas 0–3 → perfil A1–A8 → lacunas → priorização → 3 melhorias → roadmap.</p>
-    </div>
-    <a href="intern/painel.html" class="block bg-white p-6 rounded-2xl border border-gray-200 hover:border-blue-400 shadow-sm">
-      <p class="font-bold text-lg text-blue-800">Painel do avaliador →</p>
-      <p class="text-sm text-gray-600">Para a equipe na visita técnica: ficha, coleta com evidências, resultados, relatório em PDF.</p>
-    </a>
-    <a href="responder/" class="block bg-white p-6 rounded-2xl border border-gray-200 hover:border-blue-400 shadow-sm">
-      <p class="font-bold text-lg text-blue-800">Autoavaliação do restaurante →</p>
-      <p class="text-sm text-gray-600">Formulário que o dono do restaurante preenche pelo celular. O link e o QR de cada restaurante ficam no painel, no Passo 1.</p>
-    </a>
+<body>
+  <a class="pular" href="#sobre">Pular para o conteúdo</a>
+  <header class="nav">
+    <a href="./" aria-label="PRODLab, página inicial"><svg viewBox="-12 4 364 104" role="img" aria-label="PRODLab"><defs><linearGradient id="aE" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7DB0F5"/><stop offset="1" stop-color="#2B57A0"/></linearGradient><linearGradient id="aD" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7FEADF"/><stop offset="1" stop-color="#14928A"/></linearGradient></defs><g fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-16 0)"><path d="M14 98V44"/><circle cx="34" cy="64" r="20"/><path d="M68 84V62a20 20 0 0 1 20-20"/></g><g transform="translate(16 0)"><circle cx="164" cy="64" r="20"/><path d="M184 84V24a10 10 0 0 1 20 0v60"/><circle cx="242" cy="64" r="20"/><path d="M262 44v40"/><path d="M284 14v70"/><circle cx="304" cy="64" r="20"/></g></g><g transform="translate(116 65) scale(.95)"><path d="M-2.5 -3 C-11 -26 -33 -30 -34 -16 C-35 -4 -18 0 -2.5 -0.5Z" fill="url(#aE)"/><path d="M-2.5 1 C-15 2 -27 11 -22 20 C-17 27 -6 18 -2.5 5Z" fill="url(#aE)"/><path d="M2.5 -3 C11 -26 33 -30 34 -16 C35 -4 18 0 2.5 -0.5Z" fill="url(#aD)"/><path d="M2.5 1 C15 2 27 11 22 20 C17 27 6 18 2.5 5Z" fill="url(#aD)"/><rect x="-3.2" y="-13" width="6.4" height="27" rx="3.2" fill="#2B4E8C"/></g></svg></a>
+    <nav class="dir" aria-label="Principal">
+      <a href="#sobre">Sobre</a><a href="#projetos">Projetos</a><a href="#contato">Contato</a>
+      <a class="btn branco" href="intern/painel.html">Área da equipe</a>
+    </nav>
+  </header>
+
+  <section class="hero" aria-label="Apresentação">
+    <iframe src="site/animacao.html" title="Animação: uma borboleta voa e pousa no lugar da letra o do nome PRODLab" loading="eager"></iframe>
+    <div class="estatico" aria-hidden="true"><svg viewBox="-12 4 364 104"><g fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-16 0)"><path d="M14 98V44"/><circle cx="34" cy="64" r="20"/><path d="M68 84V62a20 20 0 0 1 20-20"/></g><g transform="translate(16 0)"><circle cx="164" cy="64" r="20"/><path d="M184 84V24a10 10 0 0 1 20 0v60"/><circle cx="242" cy="64" r="20"/><path d="M262 44v40"/><path d="M284 14v70"/><circle cx="304" cy="64" r="20"/></g></g><g transform="translate(116 65) scale(.95)"><path d="M-2.5 -3 C-11 -26 -33 -30 -34 -16 C-35 -4 -18 0 -2.5 -0.5Z" fill="url(#aE)"/><path d="M-2.5 1 C-15 2 -27 11 -22 20 C-17 27 -6 18 -2.5 5Z" fill="url(#aE)"/><path d="M2.5 -3 C11 -26 33 -30 34 -16 C35 -4 18 0 2.5 -0.5Z" fill="url(#aD)"/><path d="M2.5 1 C15 2 27 11 22 20 C17 27 6 18 2.5 5Z" fill="url(#aD)"/><rect x="-3.2" y="-13" width="6.4" height="27" rx="3.2" fill="#2B4E8C"/></g></svg></div>
+    <h1 style="position:absolute;left:-9999px">PRODLab</h1>
+    <p>Laboratório de Produção · FCTE · Universidade de Brasília</p>
+  </section>
+
+  <main>
+    <section class="secao" id="sobre">
+      <h2>O que fazemos</h2>
+      <p class="lead">Diagnosticamos e melhoramos a gestão de pequenos negócios, com estudantes e professores da UnB, sem custo para o empreendedor.</p>
+
+      <div class="card proj" id="projetos">
+        <div>
+          <div class="cod">Projeto 2026</div>
+          <h3>Gestão de restaurantes no Gama</h3>
+          <p class="sub">Diagnóstico da gestão e plano de ação para restaurantes da região.</p>
+        </div>
+        <details class="mais">
+          <summary class="btn cont">Saiba mais</summary>
+          <div class="passos">
+            <div><b>1. Questionário</b>O dono responde algumas perguntas sobre a gestão do restaurante, pelo celular.</div>
+            <div><b>2. Visita</b>A equipe conversa com o responsável e observa a rotina do restaurante.</div>
+            <div><b>3. Diagnóstico</b>O restaurante recebe um relatório com os pontos fortes, os pontos de atenção e um plano de ação.</div>
+          </div>
+          <a class="btn" href="responder/">Responder o questionário</a>
+        </details>
+      </div>
+    </section>
   </main>
+
+  <footer class="rod" id="contato">
+    <p><b>PRODLab · Laboratório de Produção · FCTE/UnB</b></p>
+    <p>Faculdade de Ciências e Tecnologias em Engenharia · Universidade de Brasília · Gama, DF</p>
+  </footer>
 </body>
 </html>
