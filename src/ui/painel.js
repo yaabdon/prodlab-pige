@@ -164,6 +164,7 @@ function render() {
   app.innerHTML = topo(aba) + '<div id="slotOffline"></div>' + corpo;
   atualizarBanner();
   if (r.tela === 'rest' && diag) depoisDeRenderRest(r);
+  if (r.tela === 'autoavaliacoes') desenharQR('#qrGeral', linkGeral());
   // Em troca de tela, leva o foco ao título (leitores de tela) e volta ao topo
   const base = chave.split('/').slice(0, 4).join('/');
   if (base !== st.rotaAnterior) { window.scrollTo(0, 0); $('main h1')?.setAttribute('tabindex', '-1'); if (st.rotaAnterior) $('main h1')?.focus({ preventScroll: true }); }
@@ -254,27 +255,42 @@ function telaLista() {
 function ligadaA(l) {
   return locais().find((d) => d.autoavaliacao && d.autoavaliacao.origemId === l.id) || null;
 }
+function linkGeral() { const u = new URL('../responder/', location.href); u.search = ''; u.hash = ''; return u.toString(); }
+
 function telaAutos() {
   if (!st.supa) return `<main class="pag"><h1>Autoavaliações</h1><div class="card vazio-txt">O banco de dados não está configurado neste computador.</div></main>`;
   const rows = [...st.autos].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
   const quando = (l) => (l.created_at ? new Date(l.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', ' ·').replace(':', 'h') : '');
-  const it = rows.map((l, i) => {
+  const todos = rows.map((l) => {
     const d = ligadaA(l);
-    return { l, i, d, nome: l.nome_restaurante || 'Sem nome', q: quando(l), sit: d ? ['Ligada à visita', 'd-verde'] : ['Sem visita (QR do banner)', 'd-lar'] };
+    return { l, d, nome: l.nome_restaurante || 'Sem nome', q: quando(l), sit: d ? ['Ligada à visita', 'd-verde'] : ['Sem visita (QR do banner)', 'd-lar'] };
   });
-  const acao = (x, curto) => (x.d
-    ? `<button class="btn cont peq" data-acao="verAuto" data-i="${x.l.id}">${curto ? 'Ver' : 'Ver respostas'}</button>`
+  const sem = todos.filter((x) => !x.d); const lig = todos.filter((x) => x.d);
+  const f = ['todas', 'sem', 'ligadas'].includes(st.filtroAuto) ? st.filtroAuto : 'todas';
+  const it = f === 'sem' ? sem : f === 'ligadas' ? lig : todos;
+  const pill = (k, t, n) => `<button class="pill ${f === k ? 'on' : ''}" data-filtro-auto="${k}" aria-pressed="${f === k}">${t} (${n})</button>`;
+  const ver = (x) => `<button class="btn cont peq" data-acao="verAuto" data-i="${x.l.id}">Ver respostas</button>`;
+  const seg = (x) => (x.d
+    ? `<a class="btn cont peq" href="#/r/${encodeURIComponent(x.d.id)}/ficha">Abrir restaurante</a>`
     : `<button class="btn peq" data-acao="ligarAuto" data-i="${x.l.id}">Ligar a um restaurante</button>`);
-  return `<main class="pag"><h1>Autoavaliações</h1>
-    <p class="sub" style="margin-bottom:1rem">Respostas que os donos enviaram pelo formulário. As que vieram pelo QR do banner ainda não estão ligadas a nenhum restaurante.</p>
-    ${!rows.length ? `<div class="card vazio-txt">Nenhuma autoavaliação recebida ainda.</div>` : `
+  const tabela = !rows.length ? `<div class="card vazio-txt">Nenhuma autoavaliação recebida ainda.</div>` : !it.length ? `<div class="card vazio-txt">Nenhuma autoavaliação neste filtro.</div>` : `
     <div class="card tabela" style="padding:.4rem .6rem"><table class="t"><thead><tr><th scope="col">Recebida em</th><th scope="col">Restaurante</th><th scope="col">Situação</th><th scope="col"><span class="sr">Ações</span></th></tr></thead><tbody>
-      ${it.map((x) => `<tr><td>${esc(x.q)}</td><td><b>${esc(x.nome)}</b>${x.d && x.d.ficha?.nome && x.d.ficha.nome !== x.nome ? `<div class="sub">ligada a ${esc(x.d.ficha.nome)}</div>` : ''}</td><td><span class="dot ${x.sit[1]}" aria-hidden="true"></span>${x.sit[0]}</td>
-        <td style="text-align:right;white-space:nowrap">${x.d ? '' : `<button class="btn cont peq" data-acao="verAuto" data-i="${x.l.id}" style="margin-right:.4rem">Ver</button>`}${acao(x)}</td></tr>`).join('')}
+      ${it.map((x) => `<tr><td style="white-space:nowrap">${esc(x.q)}</td><td><b>${esc(x.nome)}</b>${x.d && x.d.ficha?.nome && x.d.ficha.nome !== x.nome ? `<div class="sub">ligada a ${esc(x.d.ficha.nome)}</div>` : ''}</td><td><span class="dot ${x.sit[1]}" aria-hidden="true"></span>${x.sit[0]}</td>
+        <td><div class="acoes-auto">${ver(x)}${seg(x)}</div></td></tr>`).join('')}
     </tbody></table></div>
-    <div class="lista-cards">${it.map((x) => `<div class="card lc"><div><b>${esc(x.nome)}</b><div class="sub">${esc(x.q)}</div></div>${x.d ? acao(x, true) : `<button class="btn cont peq" data-acao="verAuto" data-i="${x.l.id}">Ver</button>`}
-      <div style="grid-column:1/-1;font-size:.9rem"><span class="dot ${x.sit[1]}" aria-hidden="true"></span>${x.sit[0]}</div>${x.d ? '' : `<span style="grid-column:1/-1">${acao(x)}</span>`}</div>`).join('')}</div>`}
-  </main>`;
+    <div class="lista-cards">${it.map((x) => `<div class="card lc"><div><b>${esc(x.nome)}</b><div class="sub">${esc(x.q)}</div></div><span></span>
+      <div style="grid-column:1/-1;font-size:.9rem"><span class="dot ${x.sit[1]}" aria-hidden="true"></span>${x.sit[0]}</div>
+      <div class="acoes-auto" style="grid-column:1/-1">${ver(x)}${seg(x)}</div></div>`).join('')}</div>`;
+  return `<main class="pag"><h1>Autoavaliações</h1>
+    <p class="sub" style="margin-bottom:1rem">Respostas que os donos enviaram pelo formulário. As que chegam pelo link de um restaurante já se ligam sozinhas; as do QR do banner você liga aqui.</p>
+    <div class="autos-g"><div>
+      <div class="filtros" role="group" aria-label="Filtrar">${pill('todas', 'Todas', todos.length)}${pill('sem', 'Sem visita', sem.length)}${pill('ligadas', 'Ligadas', lig.length)}</div>
+      ${tabela}</div>
+      <aside class="card geral" aria-labelledby="hGeral"><h2 id="hGeral">Link geral do formulário</h2>
+        <div class="qr" id="qrGeral" role="img" aria-label="QR code do formulário geral"></div>
+        <p>Para o banner, cartazes e redes sociais. Quem responde por aqui aparece nesta lista como <b>Sem visita</b>.</p>
+        <button class="btn cont" data-acao="copiarGeral" style="width:100%">Copiar link</button></aside>
+    </div></main>`;
 }
 
 function respostasCruas(l) {
@@ -315,12 +331,21 @@ function ligarAuto(id) {
 
 // ---------------- Exportar ----------------
 function telaExportar() {
+  const lista = locais(); const comAuto = lista.filter((d) => d.autoavaliacao).length;
+  const ult = localStorage.getItem('prodlab_ultima_copia');
   return `<main class="pag"><h1>Exportar dados</h1>
-    <p class="sub" style="margin-bottom:1rem">Os nomes dos restaurantes saem trocados por códigos (R01, R02…) na planilha.</p>
+    <p class="sub" style="margin-bottom:1rem">${lista.length} restaurante(s) neste computador · ${comAuto} com autoavaliação do dono.</p>
     <div class="exp">
-      <div class="card"><h2>Planilha de todos</h2><p>Uma linha por restaurante, com as 24 notas, médias, prioridades e as respostas do dono. Abre no Excel.</p><button class="btn dl-mob" data-acao="csv">Baixar CSV</button></div>
-      <div class="card"><h2>Cópia de segurança</h2><p>Arquivo com todos os restaurantes que estão neste computador.</p><button class="btn cont dl-mob" data-acao="json">Baixar JSON</button></div>
-      <div class="card"><h2>Importar</h2><p>Trazer uma cópia de segurança feita antes.</p><label class="btn cont dl-mob">Escolher arquivo<input type="file" accept=".json,application/json" data-importar hidden></label></div>
+      <section class="card"><h2>Planilha de todos</h2><p>Para analisar no Excel ou no Google Planilhas.</p>
+        <ul class="lista-exp"><li>Uma linha por restaurante</li><li>As 24 notas, o peso e a prioridade de cada prática</li><li>A média das 8 áreas e a maturidade global</li><li>As respostas do dono</li><li>Nomes trocados por códigos (R01, R02…)</li></ul>
+        <button class="btn" data-acao="csv">Baixar CSV</button></section>
+      <section class="card"><h2>Cópia de segurança</h2><p>Tudo o que está neste computador, para guardar fora do banco.</p>
+        <ul class="lista-exp"><li>Ficha, foto, visita, plano e recado</li><li>Com os nomes dos restaurantes: guarde em lugar seguro</li><li>Dá pra trazer de volta em "Importar"</li></ul>
+        <p class="sub" style="margin:0 0 .8rem">${ult ? 'Última cópia: ' + new Date(ult).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', ' ·') : 'Nenhuma cópia baixada ainda.'}</p>
+        <button class="btn cont" data-acao="json">Baixar JSON</button></section>
+      <section class="card"><h2>Importar</h2><p>Trazer de volta uma cópia de segurança.</p>
+        <ul class="lista-exp"><li>Aceita o arquivo .json baixado aqui</li><li>Restaurantes que já existem são atualizados</li><li>Depois de importar, tudo vai sozinho pro banco</li></ul>
+        <label class="btn cont">Escolher arquivo<input type="file" accept=".json,application/json" data-importar hidden></label></section>
     </div></main>`;
 }
 
@@ -380,6 +405,7 @@ function telaRest(r) {
   diag = locais().find((d) => d.id === r.id) || null;
   if (!diag) return `<main class="pag"><h1>Restaurante não encontrado</h1><p>Ele pode ter sido criado em outro computador. <a href="#/restaurantes">Voltar para Restaurantes</a></p></main>`;
   diag.plano = diag.plano || { projetos: null, acoes: [] };
+  if (!String(diag.ficha.equipe || '').trim() && st.nome) { diag.ficha.equipe = st.nome; alterado(); }
   recalcular();
   const feitos = etapasFeitas(diag);
   const recolhido = localStorage.getItem(CHAVE_RECOLHIDO) === '1';
@@ -456,10 +482,10 @@ function telaFicha() {
   <div class="rodape-acao"><a class="btn" href="#/r/${encodeURIComponent(diag.id)}/visita">Começar a visita ›</a></div>`;
 }
 
-function desenharQR() {
-  const el = $('#qr'); if (!el) return;
+function desenharQR(sel = '#qr', link) {
+  const el = $(sel); if (!el) return;
   if (!window.qrcode) { el.textContent = 'QR indisponível'; return; }
-  const q = window.qrcode(0, 'M'); q.addData(linkAuto()); q.make();
+  const q = window.qrcode(0, 'M'); q.addData(link || linkAuto()); q.make();
   el.innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
   const svg = el.querySelector('svg'); if (svg) { svg.setAttribute('width', '126'); svg.setAttribute('height', '126'); svg.setAttribute('aria-hidden', 'true'); }
 }
@@ -807,11 +833,12 @@ function ligarEventos() {
     if (!alvo.closest('#menuPerfil, #menuMob nav, [data-acao="perfil"], [data-acao="menu"]')) fecharMenus();
     if (alvo.closest('[data-fecha]')) fecharMenus();
     if (alvo.closest('[data-fechar]')) { $('#dlg')?.close(); return; }
-    const t = alvo.closest('[data-acao], [data-ir], [data-filtro], [data-iv], [data-imp], [data-tab], [data-revisar], [data-remover], [data-inicio]');
+    const t = alvo.closest('[data-acao], [data-ir], [data-filtro], [data-filtro-auto], [data-iv], [data-imp], [data-tab], [data-revisar], [data-remover], [data-inicio]');
     if (!t) return;
     const a = t.dataset.acao;
     if (t.dataset.ir) return ir(t.dataset.ir);
     if (t.dataset.filtro) { st.filtro = t.dataset.filtro; return render(); }
+    if (t.dataset.filtroAuto) { st.filtroAuto = t.dataset.filtroAuto; return render(); }
     if (t.dataset.iv !== undefined) return ir(`r/${encodeURIComponent(diag.id)}/visita/${t.dataset.iv}`);
     if (t.dataset.tab) return ir(`r/${encodeURIComponent(diag.id)}/relatorio/${t.dataset.tab}`);
     if (t.dataset.imp) {
@@ -846,7 +873,8 @@ function ligarEventos() {
     if (a === 'verAuto') return verAuto(t.dataset.i);
     if (a === 'ligarAuto') return ligarAuto(t.dataset.i);
     if (a === 'csv') return exportarCSV();
-    if (a === 'json') return baixar('prodlab_copia_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(locais(), null, 2), 'application/json');
+    if (a === 'copiarGeral') { try { await navigator.clipboard.writeText(linkGeral()); toast('Link copiado'); } catch { prompt('Copie o link:', linkGeral()); } return; }
+    if (a === 'json') { localStorage.setItem('prodlab_ultima_copia', new Date().toISOString()); setTimeout(render, 300); } if (a === 'json') return baixar('prodlab_copia_' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(locais(), null, 2), 'application/json');
     if (a === 'addAcao') { diag.plano.acoes.push({ oque: '', prazo: PRAZOS[0], medir: '', ia: false }); alterado(); render(); $$('.acao-l textarea[data-k="oque"]').pop()?.focus(); return; }
     if (a === 'ia') return gerarMinuta();
     if (a === 'referencia') return acoesReferencia();
