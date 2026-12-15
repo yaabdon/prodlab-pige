@@ -527,7 +527,7 @@ function telaVisita(r) {
     <h2 class="perg" id="pergTit" style="text-transform:none;letter-spacing:0;display:block">${esc(p.pergunta)}</h2>
     <div class="obs"><b>O que observar:</b> ${esc(p.oQueProcurar)}</div>
     <div role="radiogroup" aria-labelledby="pergTit">
-    ${['0', '1', '2', '3', 'N/A'].map((k) => `<label class="op">${dono !== undefined && String(dono) === k ? '<span class="dono">Resposta do dono</span>' : ''}<input type="radio" name="nota" value="${k}" data-nota="${p.id}" ${notaAtual === k ? 'checked' : ''}><span class="rad" aria-hidden="true"></span><span class="niv">${k}</span><span>${esc(p.rubricas[k])}</span></label>`).join('')}
+    ${['0', '1', '2', '3', 'N/A'].map((k) => { const doDono = dono !== undefined && String(dono) === k; return `<label class="op${doDono ? ' do-dono' : ''}"><input type="radio" name="nota" value="${k}" data-nota="${p.id}" ${notaAtual === k ? 'checked' : ''}><span class="rad" aria-hidden="true"></span><span class="niv">${k}</span><span>${esc(p.rubricas[k])}</span>${doDono ? '<span class="dono"><span>Resposta do dono</span></span>' : ''}</label>`; }).join('')}
     </div>
     <fieldset style="border:0;padding:0;margin:1rem 0 0"><legend style="font-weight:700;margin-bottom:.4rem">Como você confirmou? <span style="font-weight:400">(marque todas que valem)</span></legend>
       <div class="conf">${EVID.map(([k, t]) => `<label class="chk"><input type="checkbox" value="${k}" data-ev="${p.id}" ${ev.includes(k) ? 'checked' : ''}><span class="box" aria-hidden="true"></span>${t}</label>`).join('')}</div></fieldset>

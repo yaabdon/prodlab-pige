@@ -98,7 +98,12 @@ table.t{width:100%;border-collapse:collapse}
 .rad{flex:0 0 22px;height:22px;border-radius:50%;border:2px solid var(--azul);margin-top:1px;display:grid;place-items:center}
 .op.on .rad::after{content:"";width:11px;height:11px;border-radius:50%;background:var(--azul)}
 .niv{font-weight:700;color:var(--azul);min-width:2.2rem}
-.dono{position:absolute;right:.7rem;top:-.65rem;background:#fff;border:1.5px dashed var(--teal);color:var(--teal);border-radius:99px;font-size:.74rem;font-weight:700;padding:.05rem .55rem}
+.op{flex-wrap:wrap}
+.op.do-dono{background:#E3F6F4;border-color:#0E6E68}
+.op.do-dono:has(input:checked){box-shadow:0 0 0 1px var(--azul);border-color:var(--azul)}
+.op > span:not(.rad):not(.niv):not(.dono){flex:1 1 0;min-width:0}
+.dono{order:9;flex-basis:100%;display:flex;margin:0 0 0 calc(22px + 3.8rem)}
+.dono span{display:inline-flex;align-items:center;gap:.4rem;background:#0E6E68;color:#fff;border-radius:99px;font-size:.8rem;font-weight:700;padding:.2rem .75rem}
 .conf{display:grid;grid-template-columns:1fr 1fr;gap:.55rem;margin:.4rem 0 1rem}
 .conf .chk{border:1.5px solid var(--borda);border-radius:12px;padding:.65rem .8rem;align-items:center}
 .navv{display:flex;justify-content:space-between;margin-top:1rem}
@@ -406,4 +411,5 @@ h2.perg{font-size:1.35rem}
   .autos-g{grid-template-columns:1fr}
   .acoes-auto{grid-template-columns:1fr 1fr;justify-content:stretch}
   .exp .card > .btn,.exp .card > label.btn{align-self:stretch}
+
 }
