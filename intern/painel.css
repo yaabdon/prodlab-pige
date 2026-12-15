@@ -252,6 +252,8 @@ dialog.cheia{max-width:none;width:100vw;height:100vh;max-height:none;border-radi
 dialog.cheia .dc{max-height:none;height:calc(100vh - 64px);display:flex;flex-direction:column;align-items:center;gap:1.2rem;background:#5C6B82}
 .resp-dono li{padding:.6rem 0;border-bottom:1px solid var(--linha);list-style:none}
 .resp-dono{padding:0;margin:0}
+.voltar-site{display:inline-block;margin-top:1rem;font-weight:700;font-size:.92rem;text-decoration:none;color:var(--azul)}
+.voltar-site:hover{text-decoration:underline}
 .login .erro{color:var(--vermelho);font-weight:700;min-height:1.3em;margin:.2rem 0 .6rem;text-align:left}
 #pdfRender{position:absolute;left:0;top:0;z-index:-1;width:794px;pointer-events:none}
 

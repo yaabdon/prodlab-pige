@@ -175,7 +175,7 @@ function render() {
 // ---------------- Login ----------------
 function telaLogin() {
   return `<main class="login"><form class="card" id="fLogin" style="text-align:center" novalidate>
-    ${marca('#081326', 44)}
+    <a href="../" aria-label="PRODLab: voltar para a página inicial">${marca('#081326', 44)}</a>
     <h1 style="margin:1.2rem 0 1.2rem;font-size:1.3rem">Painel da equipe</h1>
     <div style="text-align:left">
       <label class="campo"><span>E-mail</span><input class="inp" id="loginEmail" type="email" autocomplete="username" required></label>
@@ -183,6 +183,7 @@ function telaLogin() {
     </div>
     <p class="erro" id="loginErro" role="alert"></p>
     <button class="btn" style="width:100%">Entrar</button>
+    <a class="voltar-site" href="../">‹ Voltar para o site</a>
   </form></main>`;
 }
 
@@ -202,14 +203,16 @@ function topo(aba) {
   <div class="menu-perfil" id="menuPerfil" hidden>
     <b>${esc(st.nome)}</b><div class="sub">${esc(email)}</div>
     <label class="campo" style="margin-top:.8rem"><span>Seu nome (aparece em "Quem visitou" e no PDF)</span><input class="inp" data-nome-usuario value="${esc(st.nome)}"></label>
-    <button class="btn cont peq" data-acao="sair">Sair</button>
+    <div style="display:flex;gap:.5rem;align-items:center"><button class="btn cont peq" data-acao="sair">Sair</button><a class="btn cont peq" href="../">Ver o site</a></div>
   </div>
   <div class="menu-mob" id="menuMob" hidden><nav aria-label="Menu">
     ${links.replaceAll('<a ', '<a data-fecha ')}
     <button class="it" data-acao="novo">+ Novo restaurante</button>
     ${st.sessao ? `<div style="border-top:1px solid var(--linha);margin-top:.4rem;padding:.8rem .6rem 0"><b>${esc(st.nome)}</b><div class="sub">${esc(email)}</div>
       <label class="campo" style="margin-top:.6rem"><span>Seu nome</span><input class="inp" data-nome-usuario value="${esc(st.nome)}"></label></div>
-      <button class="it" data-acao="sair">Sair</button>` : ''}
+      ` : ''}
+    <a href="../">Ver o site</a>
+    ${st.sessao ? '<button class="it" data-acao="sair">Sair</button>' : ''}
   </nav></div>`;
 }
 
